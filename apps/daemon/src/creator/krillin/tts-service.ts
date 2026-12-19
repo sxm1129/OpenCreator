@@ -513,9 +513,13 @@ async function synthesizeOpenAi(
     },
     input
   );
+  const content = await readAudioResponse(response);
   return {
-    content: await readAudioResponse(response),
-    format: audioFormat(response.headers.get('content-type'), undefined, input.format)
+    content,
+    format: detectAudioFormat(
+      content,
+      audioFormat(response.headers.get('content-type'), undefined, input.format)
+    )
   };
 }
 
@@ -551,10 +555,13 @@ async function synthesizeAliyun(
   const content = await readAudioResponse(audioResponse);
   return {
     content,
-    format: audioFormat(
-      audioResponse.headers.get('content-type'),
-      audioUrl.pathname,
-      detectAudioFormat(content, input.format)
+    format: detectAudioFormat(
+      content,
+      audioFormat(
+        audioResponse.headers.get('content-type'),
+        audioUrl.pathname,
+        input.format
+      )
     )
   };
 }

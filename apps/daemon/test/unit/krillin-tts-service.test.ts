@@ -277,6 +277,84 @@ describe('KrillinTtsService', () => {
     }));
   });
 
+  it('detects WAV bytes from OpenAI-compatible TTS even when Content-Type says audio/mpeg', async () => {
+    const root = await temporaryRoot();
+    const config = createDefaultCreatorServicesConfig();
+    config.tts.provider = 'openai';
+    config.tts.openai.baseUrl = 'https://maas.example.test/v1';
+    config.tts.openai.apiKey = 'sk-test';
+    config.tts.openai.model = 'lf/qwen3-tts-flash';
+    config.tts.openai.defaultVoiceId = 'Cherry';
+    const wav = Buffer.from('RIFFfixture-wave');
+    const fetchMock = vi.fn(async () => new Response(wav, {
+      status: 200,
+      headers: { 'content-type': 'audio/mpeg' }
+    }));
+    vi.stubGlobal('fetch', fetchMock);
+    const service = createKrillinTtsService({
+      resourceRoot: join(root, 'runtime'),
+      workRoot: join(root, 'work'),
+      configStore: createConfigStore(config)
+    });
+
+    const result = await service.synthesize({
+      text: '你好',
+      provider: 'openai',
+      model: 'lf/qwen3-tts-flash',
+      voiceId: 'Cherry',
+      format: 'mp3'
+    });
+
+    expect(result).toMatchObject({
+      provider: 'openai',
+      model: 'lf/qwen3-tts-flash',
+      voiceId: 'Cherry',
+      format: 'wav',
+      mime: 'audio/wav'
+    });
+    expect(result.content).toEqual(wav);
+  });
+
+  it.each([
+    ['ID3', Buffer.from('ID3\x03\x00\x00\x00\x00\x00\x00fixture-mp3')],
+    ['MPEG frame sync', Buffer.from([0xff, 0xfb, 0x90, 0x64, 0x00, 0x00, 0x00, 0x00])]
+  ])('detects MP3 bytes (%s) from OpenAI-compatible TTS even when Content-Type says audio/wav', async (_label, mp3) => {
+    const root = await temporaryRoot();
+    const config = createDefaultCreatorServicesConfig();
+    config.tts.provider = 'openai';
+    config.tts.openai.baseUrl = 'https://maas.example.test/v1';
+    config.tts.openai.apiKey = 'sk-test';
+    config.tts.openai.model = 'lf/qwen3-tts-flash';
+    config.tts.openai.defaultVoiceId = 'Cherry';
+    const fetchMock = vi.fn(async () => new Response(mp3, {
+      status: 200,
+      headers: { 'content-type': 'audio/wav' }
+    }));
+    vi.stubGlobal('fetch', fetchMock);
+    const service = createKrillinTtsService({
+      resourceRoot: join(root, 'runtime'),
+      workRoot: join(root, 'work'),
+      configStore: createConfigStore(config)
+    });
+
+    const result = await service.synthesize({
+      text: '你好',
+      provider: 'openai',
+      model: 'lf/qwen3-tts-flash',
+      voiceId: 'Cherry',
+      format: 'wav'
+    });
+
+    expect(result).toMatchObject({
+      provider: 'openai',
+      model: 'lf/qwen3-tts-flash',
+      voiceId: 'Cherry',
+      format: 'mp3',
+      mime: 'audio/mpeg'
+    });
+    expect(result.content).toEqual(mp3);
+  });
+
   it('uses the Qwen multimodal endpoint and downloads the returned Aliyun audio', async () => {
     const root = await temporaryRoot();
     const config = createDefaultCreatorServicesConfig();
@@ -326,6 +404,50 @@ describe('KrillinTtsService', () => {
     expect(String(fetchMock.mock.calls[1]![0])).toBe(
       'https://audio.example.com/result.wav?signature=secret'
     );
+  });
+
+  it('prefers WAV magic bytes over mislabeled Content-Type and .mp3 extension on Aliyun URL downloads', async () => {
+    const root = await temporaryRoot();
+    const config = createDefaultCreatorServicesConfig();
+    config.tts.provider = 'aliyun';
+    config.tts.aliyun.baseUrl = 'https://tts.example.com/api/v1';
+    config.tts.aliyun.apiKey = 'dashscope-key';
+    const wav = Buffer.concat([
+      Buffer.from('RIFF'),
+      Buffer.from([0x24, 0x00, 0x00, 0x00]),
+      Buffer.from('WAVEfmt ')
+    ]);
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        output: { audio: { url: 'http://audio.example.com/result.mp3?signature=secret' } }
+      }), { status: 200, headers: { 'content-type': 'application/json' } }))
+      .mockResolvedValueOnce(new Response(wav, {
+        status: 200,
+        headers: { 'content-type': 'audio/mpeg' }
+      }));
+    vi.stubGlobal('fetch', fetchMock);
+    const service = createKrillinTtsService({
+      resourceRoot: join(root, 'runtime'),
+      workRoot: join(root, 'work'),
+      configStore: createConfigStore(config)
+    });
+
+    const result = await service.synthesize({
+      text: '测试文本',
+      provider: 'aliyun',
+      model: 'qwen3-tts-flash',
+      voiceId: 'Cherry',
+      format: 'mp3'
+    });
+
+    expect(result).toMatchObject({
+      provider: 'aliyun',
+      model: 'qwen3-tts-flash',
+      voiceId: 'Cherry',
+      format: 'wav',
+      mime: 'audio/wav'
+    });
+    expect(result.content).toEqual(wav);
   });
 
   it('lists bundled Volcengine voices and synthesizes through the V1 HTTP API', async () => {

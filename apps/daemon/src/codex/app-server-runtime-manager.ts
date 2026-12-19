@@ -61,6 +61,10 @@ export function createAppServerRuntimeManager(input: {
   codexBin: string;
   codexHome: string;
   readConfiguration?(): { codexHome: string; version: string };
+  resolveConfigOverrides?(codexHome: string): Promise<{
+    overrides: string[];
+    env?: Record<string, string>;
+  } | undefined>;
   processInjector?: AgentScheduleProcessInjector;
   createHost?(input: CodexAppServerHostInput): CodexAppServerHost;
   maxIdleHosts?: number;
@@ -199,10 +203,14 @@ export function createAppServerRuntimeManager(input: {
   }> {
     const profile = normalizeAppServerProfile(turn.profile);
     const configuration = input.readConfiguration?.();
+    const targetCodexHome = configuration?.codexHome ?? input.codexHome;
+    const configOverride = await input.resolveConfigOverrides?.(targetCodexHome);
+    assertOpen();
     const fingerprint = JSON.stringify([
       runtimeFingerprint(profile, turn),
-      configuration?.codexHome,
-      configuration?.version
+      targetCodexHome,
+      configuration?.version,
+      configOverride?.overrides
     ]);
     if (entry.host !== undefined && entry.staleReason !== undefined) {
       const reason = entry.staleReason;
@@ -227,12 +235,13 @@ export function createAppServerRuntimeManager(input: {
       entry.generation = generation;
       entry.host = createHost({
         codexBin: input.codexBin,
-        codexHome: configuration?.codexHome ?? input.codexHome,
+        codexHome: targetCodexHome,
         cwd: turn.cwd,
         profile,
         mcpServers: processConfiguration?.mcpServers,
         builtInTools: processConfiguration?.builtInTools,
-        env: processConfiguration?.env,
+        configOverrides: configOverride?.overrides,
+        env: mergeRuntimeEnv(processConfiguration?.env, configOverride?.env),
         skillRoots: turn.skillRoots,
         requiredSkillNames: turn.requiredSkillNames,
         spawnTimeoutMs: turn.spawnTimeoutMs,
@@ -452,6 +461,23 @@ function runtimeFingerprint(profile: string, turn: AppServerRuntimeTurnInput): s
     skillRoots: turn.skillRoots ?? [],
     requiredSkillNames: turn.requiredSkillNames ?? []
   });
+}
+
+function mergeRuntimeEnv(
+  base: Record<string, string> | undefined,
+  extra: Record<string, string> | undefined
+): Record<string, string> | undefined {
+  if (base === undefined && extra === undefined) return undefined;
+  const merged = { ...base, ...extra };
+  const noProxyEntries = [base?.NO_PROXY, base?.no_proxy, extra?.NO_PROXY, extra?.no_proxy]
+    .filter((value): value is string => value !== undefined && value.length > 0)
+    .flatMap(value => value.split(',').map(entry => entry.trim()).filter(Boolean));
+  if (noProxyEntries.length > 0) {
+    const noProxy = [...new Set(noProxyEntries)].join(',');
+    merged.NO_PROXY = noProxy;
+    merged.no_proxy = noProxy;
+  }
+  return merged;
 }
 
 function scopeKey(scope: AppServerRuntimeScope): string {

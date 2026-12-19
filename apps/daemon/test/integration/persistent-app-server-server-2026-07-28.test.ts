@@ -112,6 +112,122 @@ describe('persistent app-server server integration', () => {
     expect(readFileSync(join(tempDir, 'local-codex', 'config.toml'), 'utf8')).toBe('invalid = [');
   });
 
+  it('syncs live localCodexHome edits into codexHome and restarts codexModelCatalog before listing models', async () => {
+    await createFixture({
+      followLocalConfiguration: true,
+      localConfiguration: 'model = "gpt-5.6-sol"\nopenai_base_url = "https://api.openai.com/v1"\n'
+    });
+    const before = await server!.inject({
+      method: 'GET', url: '/codex/models', headers: { authorization: 'Bearer secret' }
+    });
+    expect(before.statusCode).toBe(200);
+    expect(before.json().models.map((item: { model: string }) => item.model)).toEqual(['gpt-5.6-sol']);
+
+    writeFileSync(join(tempDir, 'local-codex', 'config.toml'), localConfiguration('https://changed.example/v1'));
+    const after = await server!.inject({
+      method: 'GET', url: '/codex/models', headers: { authorization: 'Bearer secret' }
+    });
+    expect(after.statusCode).toBe(200);
+    expect(after.json().models.map((item: { model: string }) => item.model)).toEqual([
+      'gpt-5.6-sol',
+      'lf/custom-model'
+    ]);
+    expect(readFileSync(join(tempDir, 'codex-home', 'config.toml'), 'utf8'))
+      .toContain('base_url = "https://changed.example/v1"');
+    expect(readFileSync(join(tempDir, 'codex-home', 'config.toml'), 'utf8'))
+      .toContain('cli_auth_credentials_store = "file"');
+  });
+
+  it('preserves cli_auth_credentials_store = "file" without spurious restarts on first read and syncs readiness', async () => {
+    const fixture = await createFixture({
+      followLocalConfiguration: true,
+      localConfiguration: 'model = "gpt-5.6-sol"\nopenai_base_url = "https://api.openai.com/v1"\n'
+    });
+    expect(readFileSync(join(tempDir, 'codex-home', 'config.toml'), 'utf8'))
+      .toContain('cli_auth_credentials_store = "file"');
+
+    const firstModels = await server!.inject({
+      method: 'GET', url: '/codex/models', headers: { authorization: 'Bearer secret' }
+    });
+    expect(firstModels.statusCode).toBe(200);
+    expect(readFileSync(join(tempDir, 'codex-home', 'config.toml'), 'utf8'))
+      .toContain('cli_auth_credentials_store = "file"');
+    const spawnsAfterFirstRead = fixture.readSpawns().length;
+
+    const secondModels = await server!.inject({
+      method: 'GET', url: '/codex/models', headers: { authorization: 'Bearer secret' }
+    });
+    expect(secondModels.statusCode).toBe(200);
+    expect(fixture.readSpawns().length).toBe(spawnsAfterFirstRead);
+
+    writeFileSync(join(tempDir, 'local-codex', 'config.toml'), localConfiguration('https://changed.example/v1'));
+    const readiness = await server!.inject({
+      method: 'GET', url: '/codex/readiness', headers: { authorization: 'Bearer secret' }
+    });
+    expect(readiness.statusCode).toBe(200);
+    expect(readFileSync(join(tempDir, 'codex-home', 'config.toml'), 'utf8'))
+      .toContain('base_url = "https://changed.example/v1"');
+    expect(readFileSync(join(tempDir, 'codex-home', 'config.toml'), 'utf8'))
+      .toContain('cli_auth_credentials_store = "file"');
+
+    writeFileSync(join(tempDir, 'local-codex', 'config.toml'), localConfiguration('https://account-sync.example/v1'));
+    writeFileSync(join(tempDir, 'local-codex', 'auth.json'), JSON.stringify({ auth_mode: 'apikey', OPENAI_API_KEY: 'sk-account-sync' }));
+    const account = await server!.inject({
+      method: 'GET', url: '/codex/account', headers: { authorization: 'Bearer secret' }
+    });
+    expect(account.statusCode).toBe(200);
+    expect(readFileSync(join(tempDir, 'codex-home', 'config.toml'), 'utf8'))
+      .toContain('base_url = "https://account-sync.example/v1"');
+    expect(readFileSync(join(tempDir, 'codex-home', 'auth.json'), 'utf8'))
+      .toContain('sk-account-sync');
+
+    // Trigger a live sync restart concurrently with shutdown to verify clean teardown.
+    writeFileSync(join(tempDir, 'local-codex', 'config.toml'), localConfiguration('https://closing-sync.example/v1'));
+    const concurrentModels = server!.inject({
+      method: 'GET', url: '/codex/models', headers: { authorization: 'Bearer secret' }
+    });
+    await server!.close();
+    server = undefined;
+    await concurrentModels.catch(() => undefined);
+    expect(readFileSync(join(tempDir, 'codex-home', 'config.toml'), 'utf8'))
+      .toContain('base_url = "https://closing-sync.example/v1"');
+  });
+
+  it('preserves PATCH /codex/provider updates across Creator turns and bootstraps Creator runtime from codexHome', async () => {
+    await createFixture({ followLocalConfiguration: true });
+    const patched = await server!.inject({
+      method: 'PATCH',
+      url: '/codex/provider',
+      headers: { authorization: 'Bearer secret' },
+      payload: {
+        baseUrl: 'https://override.example/v1',
+        model: 'patched-model',
+        apiKey: 'sk-override-test'
+      }
+    });
+    expect(patched.statusCode).toBe(200);
+    expect(readFileSync(join(tempDir, 'codex-home', 'config.toml'), 'utf8'))
+      .toContain('model = "patched-model"');
+    expect(readFileSync(join(tempDir, 'creator-runtime', 'codex-home', 'config.toml'), 'utf8'))
+      .toContain('model = "patched-model"');
+
+    const created = await server!.inject({
+      method: 'POST', url: '/creator/jobs', headers: { authorization: 'Bearer secret' },
+      payload: { projectId: 'creator-patch-override', templateId: 'video-download' }
+    });
+    expect(created.statusCode).toBe(201);
+    const jobId = created.json().job.id;
+    const turn = await server!.inject({
+      method: 'POST', url: `/creator/jobs/${jobId}/agent-turns`,
+      headers: { authorization: 'Bearer secret' }, payload: { message: 'Reply ok without tools.' }
+    });
+    expect(turn.statusCode).toBe(200);
+    expect(readFileSync(join(tempDir, 'codex-home', 'config.toml'), 'utf8'))
+      .toContain('model = "patched-model"');
+    expect(readFileSync(join(tempDir, 'codex-home', 'config.toml'), 'utf8'))
+      .toContain('https://override.example/v1');
+  });
+
   it('enables one persistent manual app-server by default', async () => {
     const fixture = await createFixture();
     const threadId = await createThread();
@@ -473,6 +589,62 @@ rl.on('line', line => {
   }
   if (message.method === 'config/mcpServer/reload') {
     send({ id: message.id, result: {} });
+    return;
+  }
+  if (message.method === 'model/list') {
+    const raw = fs.existsSync(configPath) ? fs.readFileSync(configPath, 'utf8') : '';
+    const models = [
+      { id: 'gpt-5.6-sol', model: 'gpt-5.6-sol', displayName: 'GPT-5.6 Sol', description: 'GPT-5.6 Sol model', hidden: false, isDefault: true, inputModalities: ['text'], supportedReasoningEfforts: [], defaultReasoningEffort: 'medium' },
+      ...(raw.includes('changed.example')
+        ? [{ id: 'lf/custom-model', model: 'lf/custom-model', displayName: 'Custom Model', description: 'Custom MaaS model', hidden: false, isDefault: false, inputModalities: ['text'], supportedReasoningEfforts: [], defaultReasoningEffort: 'medium' }]
+        : [])
+    ];
+    send({ id: message.id, result: { data: models, nextCursor: null } });
+    return;
+  }
+  if (message.method === 'account/read') {
+    const authPath = process.env.CODEX_HOME + '/auth.json';
+    const hasAuth = fs.existsSync(authPath);
+    send({ id: message.id, result: { account: hasAuth ? { type: 'apiKey' } : null, requiresOpenaiAuth: false } });
+    return;
+  }
+  if (message.method === 'account/login/start') {
+    fs.writeFileSync(process.env.CODEX_HOME + '/auth.json', JSON.stringify({ auth_mode: 'apikey', OPENAI_API_KEY: message.params.apiKey }));
+    send({ id: message.id, result: { type: 'apiKey' } });
+    return;
+  }
+  if (message.method === 'config/read') {
+    const raw = fs.existsSync(configPath) ? fs.readFileSync(configPath, 'utf8') : '';
+    const model = /model = "([^"]+)"/.exec(raw)?.[1] || '';
+    const modelProvider = /model_provider = "([^"]+)"/.exec(raw)?.[1] || '';
+    const openaiBaseUrl = /openai_base_url = "([^"]+)"/.exec(raw)?.[1] || '';
+    const providerBaseUrl = /base_url = "([^"]+)"/.exec(raw)?.[1] || '';
+    const config = {
+      model,
+      ...(modelProvider ? { model_provider: modelProvider, model_providers: { [modelProvider]: { base_url: providerBaseUrl } } } : {}),
+      ...(openaiBaseUrl ? { openai_base_url: openaiBaseUrl } : {})
+    };
+    send({ id: message.id, result: { config, layers: [{ name: { type: 'user', file: configPath, profile: null }, version: 'v1', config, disabledReason: null }] } });
+    return;
+  }
+  if (message.method === 'config/batchWrite') {
+    const raw = fs.existsSync(configPath) ? fs.readFileSync(configPath, 'utf8') : '';
+    const state = {
+      model: /model = "([^"]+)"/.exec(raw)?.[1] || '',
+      model_provider: /model_provider = "([^"]+)"/.exec(raw)?.[1] || '',
+      openai_base_url: /openai_base_url = "([^"]+)"/.exec(raw)?.[1] || '',
+      cli_auth_credentials_store: /cli_auth_credentials_store = "([^"]+)"/.exec(raw)?.[1] || ''
+    };
+    for (const edit of message.params.edits || []) {
+      state[edit.keyPath] = edit.value === null ? '' : String(edit.value);
+    }
+    const lines = [];
+    if (state.model) lines.push('model = ' + JSON.stringify(state.model));
+    if (state.model_provider) lines.push('model_provider = ' + JSON.stringify(state.model_provider));
+    if (state.openai_base_url) lines.push('openai_base_url = ' + JSON.stringify(state.openai_base_url));
+    if (state.cli_auth_credentials_store) lines.push('cli_auth_credentials_store = ' + JSON.stringify(state.cli_auth_credentials_store));
+    fs.writeFileSync(configPath, lines.join('\\n') + '\\n');
+    send({ id: message.id, result: { status: 'ok', version: 'v2' } });
     return;
   }
   if (message.method === 'turn/start') {

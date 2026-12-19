@@ -19,6 +19,53 @@ export type LocalCodexModelConfiguration =
   | { authentication: 'api_key'; provider: LocalCodexProvider; wireApi?: 'responses' }
   | { authentication: 'chatgpt'; model: string };
 
+export async function hasCustomCodexModelProvider(input: {
+  codexHome: string;
+}): Promise<boolean> {
+  return (await readCodexResponsesProxyTarget(input, { allowNonResponses: true })) !== undefined;
+}
+
+export async function readCodexResponsesProxyTarget(
+  input: { codexHome: string },
+  options: { allowNonResponses?: boolean } = {}
+): Promise<{ providerId?: string; baseUrl: string } | undefined> {
+  try {
+    const config = await readToml(join(input.codexHome, 'config.toml'), true);
+    const modelProvider = readString(config.model_provider);
+    const providers = readRecord(config.model_providers);
+    if (modelProvider.length > 0 && modelProvider !== 'openai') {
+      const provider = readRecord(providers?.[modelProvider]);
+      if (!options.allowNonResponses && provider?.wire_api === 'chat') return undefined;
+      const baseUrl = readString(provider?.base_url);
+      return isCustomOpenAiBaseUrl(baseUrl)
+        ? { providerId: modelProvider, baseUrl }
+        : undefined;
+    }
+    const openaiProvider = modelProvider === 'openai'
+      ? readRecord(providers?.openai)
+      : undefined;
+    const providerBaseUrl = readString(openaiProvider?.base_url);
+    const openaiBaseUrl = providerBaseUrl || readString(config.openai_base_url);
+    if (!openaiBaseUrl) return undefined;
+    if (!options.allowNonResponses && openaiProvider?.wire_api === 'chat') {
+      return undefined;
+    }
+    const auth = await readJson(join(input.codexHome, 'auth.json'), true);
+    if (
+      auth?.auth_mode !== 'apikey'
+      && (auth?.auth_mode === 'chatgpt' || readString(readRecord(auth?.tokens)?.access_token))
+    ) {
+      return undefined;
+    }
+    if (!isCustomOpenAiBaseUrl(openaiBaseUrl)) return undefined;
+    return providerBaseUrl
+      ? { providerId: 'openai', baseUrl: providerBaseUrl }
+      : { baseUrl: openaiBaseUrl };
+  } catch {
+    return undefined;
+  }
+}
+
 export async function readLocalCodexModelConfiguration(input: {
   codexHome: string;
   env?: NodeJS.ProcessEnv;
@@ -116,6 +163,17 @@ async function readJson(path: string, strict = false): Promise<Record<string, un
     if (isNotFound(error)) return undefined;
     if (strict) throw new LocalCodexProviderError('Could not read local Codex credentials. Sign in again or configure an API key.');
     return undefined;
+  }
+}
+
+function isCustomOpenAiBaseUrl(baseUrl: string): boolean {
+  if (!baseUrl) return false;
+  try {
+    const parsed = new URL(baseUrl);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false;
+    return parsed.hostname.toLowerCase().replace(/\.$/, '') !== 'api.openai.com';
+  } catch {
+    return false;
   }
 }
 

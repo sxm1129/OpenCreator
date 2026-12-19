@@ -98,6 +98,7 @@ export type CodexAppServerHostInput = {
   profile: string;
   mcpServers?: CodexMcpServerConfig[];
   builtInTools?: BuiltInToolPolicy;
+  configOverrides?: string[];
   env?: Record<string, string>;
   baseEnvironment?: NodeJS.ProcessEnv;
   skillRoots?: string[];
@@ -995,6 +996,7 @@ export function buildCodexAppServerArgs(input: {
   profile: string;
   mcpServers?: CodexMcpServerConfig[];
   builtInTools?: BuiltInToolPolicy;
+  configOverrides?: string[];
 }): string[] {
   return [
     ...(input.builtInTools === undefined
@@ -1004,6 +1006,7 @@ export function buildCodexAppServerArgs(input: {
       ? []
       : ['--profile', normalizeProfile(input.profile)]),
     ...buildCodexMcpConfigArgs(input.mcpServers),
+    ...(input.configOverrides?.flatMap(override => ['-c', override]) ?? []),
     'app-server',
     '--stdio'
   ];

@@ -16,6 +16,7 @@ export type CodexModelCatalog = {
 export type CreateCodexModelCatalogInput = {
   client: CodexAppServerRequestClient;
   pageLimit?: number;
+  includeCustomModels?: () => Promise<boolean> | boolean;
 };
 
 type CodexModelListPage = {
@@ -54,7 +55,7 @@ export function createCodexModelCatalog(
 
   return {
     async listModels(): Promise<CodexModelListResponse> {
-      const models: CodexModelResponse[] = [];
+      const models: ParsedCodexModel[] = [];
       const seenCursors = new Set<string>();
       let cursor: string | undefined;
 
@@ -72,7 +73,14 @@ export function createCodexModelCatalog(
         if (cursor !== undefined) seenCursors.add(cursor);
       } while (cursor !== undefined);
 
-      return { models: selectLatestGptModelFamilies(models, 2) };
+      const includeCustomModels = await input.includeCustomModels?.() === true;
+      return {
+        models: includeCustomModels
+          ? models
+              .filter(model => model.hidden !== true)
+              .map(({ hidden: _hidden, ...model }) => model)
+          : selectLatestGptModelFamilies(models, 2)
+      };
     },
 
     async restart(): Promise<void> {

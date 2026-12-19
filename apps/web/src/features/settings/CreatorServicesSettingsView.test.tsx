@@ -683,6 +683,59 @@ describe('CreatorServicesSettingsView', () => {
     expect(screen.getByText('连接本地 Runtime 后即可管理 AI 服务配置。'))
       .toBeInTheDocument();
   });
+  it('renders the configured custom OpenAI transcription model in the readonly field', async () => {
+    const user = userEvent.setup();
+    const service = createService(['transcription.openai.apiKey']);
+    const config = createDefaultCreatorServicesConfig();
+    config.transcription.provider = 'openai';
+    config.transcription.openai.baseUrl = 'https://maas.example.test/v1';
+    config.transcription.openai.model = 'lf/qwen3-asr-flash';
+    service.getConfig = vi.fn(async () => ({
+      config: structuredClone(config),
+      configuredCredentials: ['transcription.openai.apiKey'] as CreatorServicesCredentialField[]
+    }));
+    render(
+      <CreatorServicesSettingsView
+        connected
+        service={service}
+        modelService={createModelService()}
+      />
+    );
+    await screen.findByRole('tabpanel');
+
+    await user.click(screen.getByRole('tab', { name: '语音识别' }));
+    expect(screen.getByText('lf/qwen3-asr-flash')).toBeInTheDocument();
+    expect(screen.queryByText('whisper-1')).not.toBeInTheDocument();
+  });
+
+  it('keeps displaying the locked Veo default model even if stored config holds a legacy model name', async () => {
+    const user = userEvent.setup();
+    const service = createService(['video.veo.apiKey']);
+    const config = createDefaultCreatorServicesConfig();
+    config.video.provider = 'veo';
+    config.video.veo.model = 'veo-retired-legacy';
+    config.transcription.provider = 'openai';
+    config.transcription.openai.model = '   ';
+    service.getConfig = vi.fn(async () => ({
+      config: structuredClone(config),
+      configuredCredentials: ['video.veo.apiKey'] as CreatorServicesCredentialField[]
+    }));
+    render(
+      <CreatorServicesSettingsView
+        connected
+        service={service}
+        modelService={createModelService()}
+      />
+    );
+    await screen.findByRole('tabpanel');
+
+    await user.click(screen.getByRole('tab', { name: '语音识别' }));
+    expect(screen.getByText('whisper-1')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('tab', { name: '视频生成' }));
+    expect(screen.queryByText('veo-retired-legacy')).not.toBeInTheDocument();
+    expect(screen.getByText('gemini-omni-1.2-flash')).toBeInTheDocument();
+  });
 });
 
 function createService(

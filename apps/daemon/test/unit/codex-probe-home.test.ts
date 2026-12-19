@@ -71,14 +71,51 @@ describe('Codex Probe 临时 Home', () => {
     const runtime = join(tempDir, 'runtime');
     mkdirSync(source);
     writeFileSync(join(source, 'config.toml'), 'model = "current"\n');
-    const read = createFollowingLocalCodexHome(source, runtime);
+    const events: Array<{ sourceChanged: boolean; repaired: boolean }> = [];
+    const read = createFollowingLocalCodexHome(source, runtime, {
+      onSynchronized(event) {
+        events.push(event);
+      }
+    });
     const initial = read();
+    expect(events).toEqual([{ sourceChanged: true, repaired: true }]);
     writeFileSync(join(runtime, 'config.toml'), 'model = "drifted"\n');
     const checked = read({ verifyRuntime: true });
     expect(checked.repaired).toBe(true);
     expect(checked.version).not.toBe(initial.version);
     expect(parse(readFileSync(join(runtime, 'config.toml'), 'utf8')).model).toBe('current');
     expect(read({ verifyRuntime: true })).toEqual({ ...checked, repaired: false });
+    expect(events).toEqual([
+      { sourceChanged: true, repaired: true },
+      { sourceChanged: false, repaired: true }
+    ]);
+  });
+
+  it('keeps an explicit runtime override until the local source changes', () => {
+    tempDir = mkdtempSync(join(tmpdir(), 'opencreator-override-sync-'));
+    const source = join(tempDir, 'source');
+    const runtime = join(tempDir, 'runtime');
+    mkdirSync(source);
+    mkdirSync(runtime);
+    writeFileSync(join(source, 'config.toml'), 'model = "local-initial"\n');
+    writeFileSync(join(runtime, 'config.toml'), 'model = "patched-model"\n');
+    const events: Array<{ sourceChanged: boolean; repaired: boolean }> = [];
+    const read = createFollowingLocalCodexHome(source, runtime, {
+      onSynchronized(event) {
+        events.push(event);
+      }
+    });
+
+    read.markRuntimeOverride();
+    expect(read()).toMatchObject({ codexHome: runtime, repaired: false });
+    expect(read({ verifyRuntime: true })).toMatchObject({ codexHome: runtime, repaired: false });
+    expect(parse(readFileSync(join(runtime, 'config.toml'), 'utf8')).model).toBe('patched-model');
+    expect(events).toEqual([]);
+
+    writeFileSync(join(source, 'config.toml'), 'model = "local-updated"\n');
+    expect(read()).toMatchObject({ codexHome: runtime, repaired: true });
+    expect(parse(readFileSync(join(runtime, 'config.toml'), 'utf8')).model).toBe('local-updated');
+    expect(events).toEqual([{ sourceChanged: true, repaired: true }]);
   });
 
   it('validates local files before changing the runtime and never rewrites the source home', () => {
@@ -317,5 +354,71 @@ describe('Codex Probe 临时 Home', () => {
     } finally {
       probeHome.cleanup();
     }
+  });
+
+  it('preserves web_search and features.multi_agent without copying unrelated feature flags', () => {
+    tempDir = mkdtempSync(join(tmpdir(), 'opencreator-probe-home-compat-test-'));
+    const sourceHome = join(tempDir, 'source');
+    const isolatedHome = join(tempDir, 'isolated');
+    mkdirSync(sourceHome, { recursive: true });
+    writeFileSync(join(sourceHome, 'config.toml'), [
+      'model = "lf/gpt-5.6-sol"',
+      'web_search = "disabled"',
+      '',
+      '[features]',
+      'multi_agent = false',
+      'apps = false',
+      'notify_unrelated = true',
+      ''
+    ].join('\n'));
+
+    createCodexIsolatedHome(sourceHome, isolatedHome);
+
+    const config = parse(readFileSync(join(isolatedHome, 'config.toml'), 'utf8'));
+    expect(config).toMatchObject({
+      model: 'lf/gpt-5.6-sol',
+      web_search: 'disabled',
+      features: { multi_agent: false }
+    });
+    expect(config.features).not.toHaveProperty('apps');
+    expect(config.features).not.toHaveProperty('notify_unrelated');
+  });
+
+  it('omits empty or non-boolean features.multi_agent tables and preserves file credential store when requested', () => {
+    tempDir = mkdtempSync(join(tmpdir(), 'opencreator-probe-home-cred-test-'));
+    const sourceHome = join(tempDir, 'source');
+    const isolatedHome = join(tempDir, 'isolated');
+    mkdirSync(sourceHome, { recursive: true });
+    writeFileSync(join(sourceHome, 'config.toml'), [
+      'model = "lf/gpt-5.6-sol"',
+      '',
+      '[features]',
+      'multi_agent = "yes"',
+      ''
+    ].join('\n'));
+    const events: Array<{ sourceChanged: boolean; repaired: boolean }> = [];
+    synchronizeLocalCodexConfiguration(sourceHome, isolatedHome, {
+      forceFileCredentialStore: true
+    });
+    const first = parse(readFileSync(join(isolatedHome, 'config.toml'), 'utf8'));
+    expect(first.cli_auth_credentials_store).toBe('file');
+    expect(first).not.toHaveProperty('features');
+
+    const read = createFollowingLocalCodexHome(sourceHome, isolatedHome, {
+      forceFileCredentialStore: true,
+      initialSynced: true,
+      onSynchronized(event) {
+        events.push(event);
+      }
+    });
+    expect(read()).toMatchObject({ repaired: false });
+    expect(events).toEqual([]);
+
+    writeFileSync(join(sourceHome, 'config.toml'), 'model = "lf/gpt-5.6-terra"\n');
+    expect(read()).toMatchObject({ repaired: true });
+    const updated = parse(readFileSync(join(isolatedHome, 'config.toml'), 'utf8'));
+    expect(updated.model).toBe('lf/gpt-5.6-terra');
+    expect(updated.cli_auth_credentials_store).toBe('file');
+    expect(events).toEqual([{ sourceChanged: true, repaired: true }]);
   });
 });

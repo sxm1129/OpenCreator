@@ -32,7 +32,8 @@ const PROBE_CONFIG_KEYS = [
   'cli_auth_credentials_store',
   'forced_login_method',
   'forced_chatgpt_workspace_id',
-  'service_tier'
+  'service_tier',
+  'web_search'
 ] as const;
 
 type TomlDocument = ReturnType<typeof parse>;
@@ -94,7 +95,10 @@ export function importLocalCodexConfiguration(sourceHome: string, isolatedHome: 
 export function synchronizeLocalCodexConfiguration(
   sourceHome: string,
   isolatedHome: string,
-  options: { clearMissingSource?: boolean } = {}
+  options: {
+    clearMissingSource?: boolean;
+    forceFileCredentialStore?: boolean;
+  } = {}
 ): boolean {
   if (resolve(sourceHome) === resolve(isolatedHome)) return false;
   const sourceConfig = join(sourceHome, 'config.toml');
@@ -112,24 +116,91 @@ export function synchronizeLocalCodexConfiguration(
     if (!existsSync(join(sourceHome, name))) rmSync(join(isolatedHome, name), { force: true });
   }
   createCodexIsolatedHome(sourceHome, isolatedHome);
+  if (options.forceFileCredentialStore) {
+    ensureFileCredentialStoreSync(isolatedHome);
+  }
   return previous !== configurationFingerprint(isolatedHome);
 }
 
-export function createFollowingLocalCodexHome(sourceHome: string, isolatedHome: string) {
-  let version: string | undefined;
-  let runtimeVersion: string | undefined;
+function ensureFileCredentialStoreSync(isolatedHome: string): void {
+  const configPath = join(isolatedHome, 'config.toml');
+  const source = existsSync(configPath) ? readFileSync(configPath, 'utf8') : '';
+  const config = source.trim().length === 0 ? {} as TomlDocument : parse(source);
+  if (config.cli_auth_credentials_store === 'file') return;
+  config.cli_auth_credentials_store = 'file';
+  mkdirSync(isolatedHome, { recursive: true, mode: 0o700 });
+  chmodSync(isolatedHome, 0o700);
+  writeFileSync(configPath, stringify(config), { mode: 0o600 });
+  chmodSync(configPath, 0o600);
+}
+
+export type LocalCodexSynchronizationEvent = {
+  sourceChanged: boolean;
+  repaired: boolean;
+};
+
+export type LocalCodexHomeFollower = {
+  (options?: { verifyRuntime?: boolean }): {
+    codexHome: string;
+    version: string;
+    repaired: boolean;
+  };
+  markRuntimeOverride(): void;
+};
+
+export function createFollowingLocalCodexHome(
+  sourceHome: string,
+  isolatedHome: string,
+  options: {
+    forceFileCredentialStore?: boolean;
+    initialSynced?: boolean;
+    onSynchronized?: (event: LocalCodexSynchronizationEvent) => void;
+  } = {}
+): LocalCodexHomeFollower {
+  let version: string | undefined = options.initialSynced
+    ? configurationFingerprint(sourceHome)
+    : undefined;
+  let runtimeVersion: string | undefined = options.initialSynced
+    ? configurationFingerprint(isolatedHome)
+    : undefined;
+  let runtimeOverridden = false;
   let repairGeneration = 0;
-  return (options: { verifyRuntime?: boolean } = {}) => {
+
+  const follow = (callOptions: { verifyRuntime?: boolean } = {}) => {
     const nextVersion = configurationFingerprint(sourceHome);
+    const sourceChanged = nextVersion !== version;
+    const shouldVerifyRuntime =
+      !runtimeOverridden
+      && Boolean(callOptions.verifyRuntime)
+      && configurationFingerprint(isolatedHome) !== runtimeVersion;
     let repaired = false;
-    if (nextVersion !== version || (options.verifyRuntime && configurationFingerprint(isolatedHome) !== runtimeVersion)) {
-      repaired = synchronizeLocalCodexConfiguration(sourceHome, isolatedHome, { clearMissingSource: version !== undefined });
-      if (repaired && nextVersion === version) repairGeneration += 1;
+    if (sourceChanged || shouldVerifyRuntime) {
+      repaired = synchronizeLocalCodexConfiguration(sourceHome, isolatedHome, {
+        clearMissingSource: version !== undefined,
+        forceFileCredentialStore: options.forceFileCredentialStore
+      });
+      if (repaired && !sourceChanged) repairGeneration += 1;
       version = nextVersion;
       runtimeVersion = configurationFingerprint(isolatedHome);
+      runtimeOverridden = false;
+      if (repaired) {
+        options.onSynchronized?.({ sourceChanged, repaired });
+      }
     }
-    return { codexHome: isolatedHome, version: `${nextVersion}:${repairGeneration}`, repaired };
+    return {
+      codexHome: isolatedHome,
+      version: `${nextVersion}:${repairGeneration}`,
+      repaired
+    };
   };
+
+  follow.markRuntimeOverride = () => {
+    version = configurationFingerprint(sourceHome);
+    runtimeVersion = configurationFingerprint(isolatedHome);
+    runtimeOverridden = true;
+  };
+
+  return follow;
 }
 
 function configurationFingerprint(homePath: string): string {
@@ -165,6 +236,12 @@ function createMinimalProbeConfig(sourceHome: string, probeHome: string): void {
   if (providerId !== undefined && isRecord(selectedProvider)) {
     config.model_providers = {
       [providerId]: selectedProvider
+    };
+  }
+  const sourceFeatures = isRecord(source.features) ? source.features : undefined;
+  if (typeof sourceFeatures?.multi_agent === 'boolean') {
+    config.features = {
+      multi_agent: sourceFeatures.multi_agent
     };
   }
 

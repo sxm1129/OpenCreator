@@ -83,6 +83,60 @@ describe('Codex model catalog', () => {
     );
     expect(request).toHaveBeenCalledTimes(2);
   });
+
+  it('keeps visible prefixed and non-GPT models when custom models are enabled', async () => {
+    const request = vi.fn(async () => ({
+      data: [
+        rawModel('lf/gpt-5.6-sol', { isDefault: true }),
+        rawModel('lf/qwen3.7-flash'),
+        rawModel('lf/hidden-model', { hidden: true })
+      ],
+      nextCursor: null
+    }));
+    const catalog = createCodexModelCatalog({
+      client: {
+        request,
+        close: async () => undefined
+      } as CodexAppServerRequestClient,
+      includeCustomModels: async () => true
+    });
+
+    await expect(catalog.listModels()).resolves.toEqual({
+      models: [
+        model('lf/gpt-5.6-sol', { isDefault: true }),
+        model('lf/qwen3.7-flash')
+      ]
+    });
+  });
+
+  it('filters prefixed and non-GPT models and keeps the latest two GPT families when custom models are disabled', async () => {
+    const request = vi.fn(async () => ({
+      data: [
+        rawModel('lf/gpt-5.6-sol', { isDefault: true }),
+        rawModel('lf/qwen3.7-flash'),
+        rawModel('gpt-5.6-sol'),
+        rawModel('gpt-5.5'),
+        rawModel('gpt-5.4'),
+        rawModel('o4-mini'),
+        rawModel('gpt-5.6-hidden', { hidden: true })
+      ],
+      nextCursor: null
+    }));
+    const catalog = createCodexModelCatalog({
+      client: {
+        request,
+        close: async () => undefined
+      } as CodexAppServerRequestClient,
+      includeCustomModels: () => false
+    });
+
+    await expect(catalog.listModels()).resolves.toEqual({
+      models: [
+        model('gpt-5.6-sol'),
+        model('gpt-5.5')
+      ]
+    });
+  });
 });
 
 function rawModel(

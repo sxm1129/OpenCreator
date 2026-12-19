@@ -169,7 +169,12 @@ import {
 } from '../codex/credential-storage.js';
 import { resolveCodexHome } from '../codex/home.js';
 import { createFollowingLocalCodexHome, synchronizeLocalCodexConfiguration } from '../codex/probe-home.js';
-import { readLocalCodexModelConfiguration } from '../codex/local-provider.js';
+import {
+  hasCustomCodexModelProvider,
+  readCodexResponsesProxyTarget,
+  readLocalCodexModelConfiguration
+} from '../codex/local-provider.js';
+import { createResponsesNamespaceProxy } from '../codex/responses-namespace-proxy.js';
 import {
   createCodexModelCatalog,
   type CodexModelCatalog
@@ -407,13 +412,17 @@ export async function buildServer(input: BuildServerInput) {
       : resolveCodexHome({ isolatedHome: input.codexHome });
   const codexHome = resolvedCodexHome.path;
   const localCodexHome = resolve(input.localCodexHome ?? codexHome);
+  let startupLocalCodexSynced = false;
   if (
     input.localCodexHome !== undefined
     && resolvedCodexHome.mode === 'isolated'
     && localCodexHome !== codexHome
   ) {
     try {
-      synchronizeLocalCodexConfiguration(localCodexHome, codexHome);
+      synchronizeLocalCodexConfiguration(localCodexHome, codexHome, {
+        forceFileCredentialStore: true
+      });
+      startupLocalCodexSynced = true;
     } catch {
       console.warn('Local Codex configuration could not be synchronized. The assistant will check it again before use.');
     }
@@ -458,7 +467,8 @@ export async function buildServer(input: BuildServerInput) {
     client: createCodexAppServerClient({
       codexBin,
       codexHome
-    })
+    }),
+    includeCustomModels: () => hasCustomCodexModelProvider({ codexHome })
   });
   const workspaceFileService = createWorkspaceFileService({
     getThread: (id) => threadManager.getPublicThread(id),
@@ -479,8 +489,20 @@ export async function buildServer(input: BuildServerInput) {
     | undefined;
   let appServerRuntimeManager: AppServerRuntimeManager | undefined;
   let creatorAppServerRuntimeManager: AppServerRuntimeManager | undefined;
+  const responsesNamespaceProxy = createResponsesNamespaceProxy({
+    resolveTarget: () => readCodexResponsesProxyTarget({ codexHome })
+  });
+  const resolveCodexConfigOverrides = async (targetCodexHome: string) => {
+    const target = await readCodexResponsesProxyTarget({ codexHome: targetCodexHome });
+    if (target === undefined) return undefined;
+    return responsesNamespaceProxy.getOverrideForTarget(target);
+  };
   let stickmanContentRuntimeManager = input.creatorExecutors === undefined
-    ? createAppServerRuntimeManager({ codexBin, codexHome })
+    ? createAppServerRuntimeManager({
+        codexBin,
+        codexHome,
+        resolveConfigOverrides: resolveCodexConfigOverrides
+      })
     : undefined;
   const invalidatePersistentRuntime = (reason: string): Promise<void> => {
     const work = Promise.all([
@@ -496,6 +518,49 @@ export async function buildServer(input: BuildServerInput) {
       );
     });
     return work;
+  };
+  let closing = false;
+  let pendingLocalSyncRestart: Promise<void> = Promise.resolve();
+  const restartLocalCodexConsumers = async (): Promise<void> => {
+    if (closing) return;
+    try {
+      await Promise.all([
+        codexControlClient.restart?.() ?? Promise.resolve(),
+        codexModelCatalog.restart?.() ?? Promise.resolve(),
+        codexSessionProvider.restart?.() ?? Promise.resolve(),
+        appServerRuntimeManager?.invalidate('local_codex_configuration_changed')
+          ?? persistentAppServerExecutor?.invalidate('local_codex_configuration_changed')
+          ?? Promise.resolve(),
+        stickmanContentRuntimeManager?.invalidate('local_codex_configuration_changed') ?? Promise.resolve()
+      ]);
+    } catch (error) {
+      if (!closing) {
+        console.warn(`Local Codex runtime sync restart failed: ${formatError(error)}`);
+      }
+    }
+  };
+  const localCodexFollower = resolvedCodexHome.mode === 'isolated' && localCodexHome !== codexHome
+    ? createFollowingLocalCodexHome(localCodexHome, codexHome, {
+        forceFileCredentialStore: true,
+        initialSynced: startupLocalCodexSynced,
+        onSynchronized() {
+          if (closing) return;
+          pendingLocalSyncRestart = pendingLocalSyncRestart.then(
+            restartLocalCodexConsumers,
+            restartLocalCodexConsumers
+          );
+        }
+      })
+    : undefined;
+  const syncLocalCodexConfigurationIfNeeded = async (): Promise<void> => {
+    if (localCodexFollower !== undefined) {
+      try {
+        localCodexFollower();
+      } catch (error) {
+        console.warn(`Local Codex configuration could not be synchronized: ${formatError(error)}`);
+      }
+    }
+    await pendingLocalSyncRestart;
   };
   const mcpManager = createMcpManager({
     codexBin,
@@ -772,6 +837,7 @@ export async function buildServer(input: BuildServerInput) {
       }
     },
     async onConfigurationChanged() {
+      localCodexFollower?.markRuntimeOverride();
       await Promise.all([
         codexModelCatalog.restart?.(),
         codexSessionProvider.restart?.(),
@@ -783,7 +849,10 @@ export async function buildServer(input: BuildServerInput) {
       })) {
         threadManager.setCodexThreadId(thread.id, null);
       }
-      creatorAgentBootstrap = bootstrapCreatorAgentRuntime(creatorAgentBootstrapInput);
+      creatorAgentBootstrap = bootstrapCreatorAgentRuntime({
+        ...creatorAgentBootstrapInput,
+        sourceCodexHome: codexHome
+      });
       if (!creatorAgentBootstrap.available) {
         throw new Error(creatorAgentBootstrap.error ?? 'Creator Agent bootstrap failed');
       }
@@ -1416,16 +1485,16 @@ export async function buildServer(input: BuildServerInput) {
   appServerRuntimeManager = createAppServerRuntimeManager({
     codexBin,
     codexHome,
+    resolveConfigOverrides: resolveCodexConfigOverrides,
     processInjector: agentToolProcessInjector
   });
-  const readCreatorLocalConfiguration = localCodexHome === codexHome
-    ? undefined
-    : createFollowingLocalCodexHome(localCodexHome, codexHome);
+  const readCreatorLocalConfiguration = localCodexFollower;
   creatorAppServerRuntimeManager = createAppServerRuntimeManager({
     codexBin,
     codexHome,
     // Keep existing rollouts while following the same local configuration as AI Services.
     readConfiguration: readCreatorLocalConfiguration,
+    resolveConfigOverrides: resolveCodexConfigOverrides,
     processInjector: creatorAgentToolProcessInjector
   });
   officialInjectors = { general: agentToolProcessInjector, creator: creatorAgentToolProcessInjector };
@@ -1583,7 +1652,6 @@ export async function buildServer(input: BuildServerInput) {
     throw error;
   });
 
-  let closing = false;
   let backgroundStartup: Promise<void> | undefined;
   server.addHook('onListen', () => {
     void creatorYtDlpUpdateManager?.update().catch(error => {
@@ -1646,6 +1714,8 @@ export async function buildServer(input: BuildServerInput) {
     await capture(() => appServerRuntimeManager?.close());
     await capture(() => creatorAppServerRuntimeManager?.close());
     await capture(() => stickmanContentRuntimeManager?.close());
+    await capture(() => responsesNamespaceProxy.close());
+    await capture(() => pendingLocalSyncRestart);
     await capture(() => krillinCodexLlmGateway.close());
     await capture(() => codexSessionProvider.close());
     await capture(() => codexModelCatalog.close());
@@ -1681,16 +1751,34 @@ export async function buildServer(input: BuildServerInput) {
       ...codexModelCatalog,
       async listModels() {
         const gateway = gatewayAccount.peekState();
-        if (gateway.source === 'manual') return codexModelCatalog.listModels();
+        if (gateway.source === 'manual') {
+          await syncLocalCodexConfigurationIfNeeded();
+          return codexModelCatalog.listModels();
+        }
         return { models: gateway.models.filter(model => model.modality === 'text' && model.capabilities.includes('responses') && gatewayModelReady(model)).map((model, index) => ({ id: model.id, model: model.id, displayName: /openrouter/i.test(model.id) ? 'Auto' : model.id.split('/').pop()!, description: '', supportedReasoningEfforts: [], defaultReasoningEffort: null, inputModalities: ['text' as const], isDefault: gateway.selectedModels?.text ? model.id === gateway.selectedModels.text : index === 0 })) };
       }
     },
-    readiness: codexRuntimeReadiness,
+    readiness: {
+      ...codexRuntimeReadiness,
+      async refresh() {
+        if (gatewayAccount.peekState().source === 'manual') {
+          await syncLocalCodexConfigurationIfNeeded();
+        }
+        return codexRuntimeReadiness.refresh();
+      },
+      async readAccount(refreshToken?: boolean) {
+        if (gatewayAccount.peekState().source === 'manual') {
+          await syncLocalCodexConfigurationIfNeeded();
+        }
+        return codexRuntimeReadiness.readAccount(refreshToken);
+      }
+    },
     providerConfig: {
       ...codexProviderConfig,
       async read() {
         const state = gatewayAccount.peekState();
         if (state.source === 'gateway') return { authentication: 'api_key' as const, apiKeyConfigured: false, baseUrl: '', model: state.selectedModels?.text ?? '' };
+        await syncLocalCodexConfigurationIfNeeded();
         return codexProviderConfig.read();
       },
       async update(update) {

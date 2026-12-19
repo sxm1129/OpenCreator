@@ -4,6 +4,8 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
   LocalCodexProviderError,
+  hasCustomCodexModelProvider,
+  readCodexResponsesProxyTarget,
   readLocalCodexProvider,
   readLocalCodexImageConfiguration,
   readLocalCodexModelConfiguration
@@ -139,6 +141,191 @@ describe('local Codex provider', () => {
 
     await expect(readLocalCodexProvider({ codexHome: root }))
       .rejects.toBeInstanceOf(LocalCodexProviderError);
+  });
+
+  describe('hasCustomCodexModelProvider', () => {
+    it('returns true for a keyless custom provider with a local HTTP base URL', async () => {
+      root = await codexHome([
+        'model_provider = "ollama"',
+        '',
+        '[model_providers.ollama]',
+        'base_url = "http://127.0.0.1:11434/v1"'
+      ]);
+
+      await expect(hasCustomCodexModelProvider({ codexHome: root })).resolves.toBe(true);
+    });
+
+    it('returns true for a custom provider even when auth.json has a stale ChatGPT token or is malformed', async () => {
+      root = await codexHome([
+        'model_provider = "maas"',
+        '',
+        '[model_providers.maas]',
+        'base_url = "https://maas.example.test/v1"'
+      ]);
+      await writeFile(join(root, 'auth.json'), JSON.stringify({
+        auth_mode: 'chatgpt',
+        tokens: { access_token: 'stale-oauth-secret' }
+      }));
+
+      await expect(hasCustomCodexModelProvider({ codexHome: root })).resolves.toBe(true);
+
+      await writeFile(join(root, 'auth.json'), '{corrupt');
+      await expect(hasCustomCodexModelProvider({ codexHome: root })).resolves.toBe(true);
+    });
+
+    it.each([
+      ['missing base_url', []],
+      ['standard OpenAI host', ['base_url = "https://api.openai.com/v1"']],
+      ['OpenAI host with trailing dot', ['base_url = "https://api.openai.com./v1"']],
+      ['non-HTTP protocol', ['base_url = "ftp://gateway.example.test/v1"']],
+      ['invalid URL', ['base_url = "not-a-url"']]
+    ])('returns false for a custom provider with %s', async (_label, providerLines) => {
+      root = await codexHome([
+        'model_provider = "maas"',
+        'openai_base_url = "https://unused.example.test/v1"',
+        '',
+        '[model_providers.maas]',
+        ...providerLines
+      ]);
+
+      await expect(hasCustomCodexModelProvider({ codexHome: root })).resolves.toBe(false);
+    });
+
+    it('returns false when config.toml is missing or malformed', async () => {
+      root = await mkdtemp(join(tmpdir(), 'opencreator-local-provider-'));
+      await expect(hasCustomCodexModelProvider({ codexHome: root })).resolves.toBe(false);
+
+      await writeFile(join(root, 'config.toml'), 'model_provider = [unterminated');
+      await expect(hasCustomCodexModelProvider({ codexHome: root })).resolves.toBe(false);
+    });
+
+    it('returns true for a custom openai_base_url without auth.json or in apikey mode', async () => {
+      root = await codexHome([
+        'model_provider = "openai"',
+        'openai_base_url = "https://gateway.example.test/v1"'
+      ]);
+
+      await expect(hasCustomCodexModelProvider({ codexHome: root })).resolves.toBe(true);
+
+      await writeFile(join(root, 'auth.json'), JSON.stringify({
+        auth_mode: 'apikey',
+        tokens: { access_token: 'stale-oauth-secret' }
+      }));
+      await expect(hasCustomCodexModelProvider({ codexHome: root })).resolves.toBe(true);
+    });
+
+    it.each([
+      ['chatgpt auth_mode', JSON.stringify({ auth_mode: 'chatgpt', tokens: { access_token: 'oauth-secret' } })],
+      ['incomplete chatgpt auth_mode', JSON.stringify({ auth_mode: 'chatgpt' })],
+      ['implicit OAuth token', JSON.stringify({ tokens: { access_token: 'oauth-secret' } })],
+      ['malformed auth.json', '{corrupt']
+    ])('returns false for openai_base_url with %s', async (_label, authContents) => {
+      root = await codexHome([
+        'openai_base_url = "https://gateway.example.test/v1"'
+      ]);
+      await writeFile(join(root, 'auth.json'), authContents);
+
+      await expect(hasCustomCodexModelProvider({ codexHome: root })).resolves.toBe(false);
+    });
+
+    it.each([
+      ['missing openai_base_url', []],
+      ['standard OpenAI host', ['openai_base_url = "https://api.openai.com/v1"']],
+      ['OpenAI host with trailing dot', ['openai_base_url = "https://api.openai.com./v1"']],
+      ['non-HTTP protocol', ['openai_base_url = "ftp://gateway.example.test/v1"']],
+      ['invalid URL', ['openai_base_url = "not-a-url"']]
+    ])('returns false for default openai provider with %s', async (_label, lines) => {
+      root = await codexHome(lines);
+
+      await expect(hasCustomCodexModelProvider({ codexHome: root })).resolves.toBe(false);
+    });
+  });
+
+  describe('readCodexResponsesProxyTarget', () => {
+    it('resolves custom non-OpenAI Responses providers and skips chat-only/official/chatgpt configs', async () => {
+      root = await codexHome([
+        'model = "lf/gpt-5.6-sol"',
+        'model_provider = "maas"',
+        '[model_providers.maas]',
+        'base_url = "https://api.aiapbot.com/v1"'
+      ]);
+      await expect(readCodexResponsesProxyTarget({ codexHome: root })).resolves.toEqual({
+        providerId: 'maas',
+        baseUrl: 'https://api.aiapbot.com/v1'
+      });
+
+      const chatOnly = await codexHome([
+        'model_provider = "maas"',
+        '[model_providers.maas]',
+        'base_url = "https://api.aiapbot.com/v1"',
+        'wire_api = "chat"'
+      ]);
+      await expect(readCodexResponsesProxyTarget({ codexHome: chatOnly })).resolves.toBeUndefined();
+      await rm(chatOnly, { recursive: true, force: true });
+
+      const official = await codexHome(['openai_base_url = "https://api.openai.com/v1"']);
+      await expect(readCodexResponsesProxyTarget({ codexHome: official })).resolves.toBeUndefined();
+      await rm(official, { recursive: true, force: true });
+
+      const chatgpt = await codexHome(['openai_base_url = "https://gateway.example.test/v1"']);
+      await writeFile(join(chatgpt, 'auth.json'), JSON.stringify({
+        auth_mode: 'chatgpt',
+        tokens: { access_token: 'oauth-secret' }
+      }));
+      await expect(readCodexResponsesProxyTarget({ codexHome: chatgpt })).resolves.toBeUndefined();
+      await rm(chatgpt, { recursive: true, force: true });
+
+      const apiKeyBaseUrl = await codexHome(['openai_base_url = "https://gateway.example.test/v1"']);
+      await writeFile(join(apiKeyBaseUrl, 'auth.json'), JSON.stringify({
+        auth_mode: 'apikey',
+        OPENAI_API_KEY: 'sk-test'
+      }));
+      await expect(readCodexResponsesProxyTarget({ codexHome: apiKeyBaseUrl })).resolves.toEqual({
+        baseUrl: 'https://gateway.example.test/v1'
+      });
+      await rm(apiKeyBaseUrl, { recursive: true, force: true });
+
+      const openaiProviderTable = await codexHome([
+        'model_provider = "openai"',
+        '[model_providers.openai]',
+        'base_url = "https://proxy.example.test/v1"'
+      ]);
+      await expect(readCodexResponsesProxyTarget({ codexHome: openaiProviderTable })).resolves.toEqual({
+        providerId: 'openai',
+        baseUrl: 'https://proxy.example.test/v1'
+      });
+      await rm(openaiProviderTable, { recursive: true, force: true });
+
+      const openaiChatWithBaseUrl = await codexHome([
+        'model_provider = "openai"',
+        '[model_providers.openai]',
+        'base_url = "https://proxy.example.test/v1"',
+        'wire_api = "chat"'
+      ]);
+      await expect(readCodexResponsesProxyTarget({ codexHome: openaiChatWithBaseUrl })).resolves.toBeUndefined();
+      await rm(openaiChatWithBaseUrl, { recursive: true, force: true });
+
+      const openaiChatFallbackUrl = await codexHome([
+        'model_provider = "openai"',
+        'openai_base_url = "https://chat-only.example.test/v1"',
+        '[model_providers.openai]',
+        'wire_api = "chat"'
+      ]);
+      await expect(readCodexResponsesProxyTarget({ codexHome: openaiChatFallbackUrl })).resolves.toBeUndefined();
+      await rm(openaiChatFallbackUrl, { recursive: true, force: true });
+
+      const openaiTableChatgpt = await codexHome([
+        'model_provider = "openai"',
+        '[model_providers.openai]',
+        'base_url = "https://proxy.example.test/v1"'
+      ]);
+      await writeFile(join(openaiTableChatgpt, 'auth.json'), JSON.stringify({
+        auth_mode: 'chatgpt',
+        tokens: { access_token: 'oauth-secret' }
+      }));
+      await expect(readCodexResponsesProxyTarget({ codexHome: openaiTableChatgpt })).resolves.toBeUndefined();
+      await rm(openaiTableChatgpt, { recursive: true, force: true });
+    });
   });
 
   async function codexHome(lines: string[]): Promise<string> {
