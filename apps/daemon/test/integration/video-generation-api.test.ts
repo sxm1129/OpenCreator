@@ -1,6 +1,6 @@
 import { createDefaultCreatorServicesConfig } from '@opencreator/protocol';
 import Fastify, { type FastifyInstance } from 'fastify';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -135,6 +135,9 @@ describe('video generation API', () => {
       mime: 'video/mp4',
       size: video.length
     });
+    expect(refreshed.json().result.phase).toBeUndefined();
+    expect((await readdir(join(dataDir, 'video-generation', 'video_result_1234'))).sort())
+      .toEqual(['result.json', 'video.mp4']);
 
     const content = await server.inject({
       method: 'GET',
@@ -501,6 +504,9 @@ describe('video generation API', () => {
       mime: 'video/mp4',
       size: video.length
     });
+    expect(refreshed.json().result.phase).toBeUndefined();
+    expect((await readdir(join(dataDir, 'video-generation', 'aiap_video_result_1'))).sort())
+      .toEqual(['result.json', 'video.mp4']);
     expect((await service.read('aiap_video_result_1')).content).toEqual(video);
     expect(seenAuthHeaders.every(entry => entry.redirect === 'manual')).toBe(true);
     expect(seenAuthHeaders.filter(entry => entry.url.startsWith('https://aiap.example.test/')).every(entry => entry.auth === 'Bearer aiap-test-key')).toBe(true);
@@ -775,6 +781,59 @@ describe('video generation API', () => {
     });
     expect(JSON.stringify(failed)).not.toContain('secret-value');
     expect(fetchImpl.mock.calls.filter(([url]) => String(url).endsWith('/video/generations'))).toHaveLength(1);
+  });
+
+  it('rejects oversized AIAP JSON responses and cleans up partial files on stream download failure', async () => {
+    const config = createDefaultCreatorServicesConfig();
+    config.video.aiap.apiKey = 'aiap-test-key';
+    config.video.aiap.baseUrl = 'https://aiap.example.test/v1';
+
+    const oversizedJsonFetch = vi.fn(async () => new Response(new ReadableStream({
+      start(controller) {
+        const chunk = new Uint8Array(1024 * 1024);
+        for (let index = 0; index < 11; index++) controller.enqueue(chunk);
+        controller.close();
+      }
+    }), { status: 200, headers: { 'Content-Type': 'application/json' } }));
+    const oversizedService = createVideoGenerationService({
+      dataDir,
+      configStore: createConfigStore(config),
+      fetchImpl: oversizedJsonFetch as typeof fetch,
+      createId: () => 'aiap_big_json_1',
+      now: () => new Date('2026-08-20T00:00:00.000Z')
+    });
+    await expect(oversizedService.create({ prompt: 'Oversized JSON', provider: 'aiap', size: '1280x720', duration: 5 }))
+      .rejects.toMatchObject({ code: 'VIDEO_GENERATION_UPSTREAM_ERROR', message: expect.stringContaining('too large') });
+
+    const brokenStreamFetch = vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
+      const value = String(url);
+      if (value.endsWith('/preflight')) {
+        return Response.json({ data: { quote_id: 'q-stream-1', expires_at: '2026-08-20T00:01:00.000Z' } });
+      }
+      if (value.endsWith('/video/generations') && init?.method === 'POST') {
+        return Response.json({ job_id: 'aiap_stream_1', status: 'succeeded' }, { status: 201 });
+      }
+      if (value.endsWith('/video/jobs/aiap_stream_1/result')) {
+        return new Response(new ReadableStream({
+          start(controller) {
+            controller.enqueue(new TextEncoder().encode('partial'));
+            controller.error(new Error('stream reset'));
+          }
+        }), { status: 200, headers: { 'Content-Type': 'video/mp4' } });
+      }
+      return new Response('not found', { status: 404 });
+    });
+    const streamService = createVideoGenerationService({
+      dataDir,
+      configStore: createConfigStore(config),
+      fetchImpl: brokenStreamFetch as typeof fetch,
+      createId: () => 'aiap_stream_fail_1',
+      now: () => new Date('2026-08-20T00:00:00.000Z')
+    });
+    await expect(streamService.create({ prompt: 'Broken stream', provider: 'aiap', size: '1280x720', duration: 5 }))
+      .rejects.toMatchObject({ code: 'VIDEO_GENERATION_UPSTREAM_ERROR' });
+    expect(await readdir(join(dataDir, 'video-generation', 'aiap_stream_fail_1'))).toEqual(['result.json']);
+    expect(await streamService.get('aiap_stream_fail_1')).toMatchObject({ status: 'in_progress', phase: 'downloading' });
   });
 });
 

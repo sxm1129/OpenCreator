@@ -1640,6 +1640,38 @@ describe('VideoGenerationWorkspace', () => {
     fireEvent.click(screen.getByRole('button', { name: submitLabel }));
     await waitFor(() => expect(screen.getAllByText(expectedError).length).toBeGreaterThan(0));
   });
+
+  it('treats a local video provider with a blank baseUrl as not ready', async () => {
+    const base = createVideoConfig();
+    const config = {
+      ...base,
+      video: {
+        ...base.video,
+        provider: 'aiap' as const,
+        aiap: { ...base.video.aiap, baseUrl: '   ' }
+      }
+    };
+    const job = creatorJob({
+      state: {
+        prompt: 'A quiet street',
+        provider: 'aiap',
+        model: 'lf/minimax-h3-highspeed',
+        size: '1280x720',
+        duration: 5,
+        referenceImageArtifactId: null,
+        currentStep: 0,
+        furthestStep: 0,
+        currentStage: null
+      }
+    });
+    renderWorkspace(job, {
+      creatorServicesService: {
+        getConfig: async () => ({ config, configuredCredentials: ['video.aiap.apiKey'] })
+      }
+    });
+
+    await waitFor(() => expect(screen.getByRole('combobox', { name: '模型' })).toHaveValue('选择模型'));
+  });
 });
 
 function openVideoSettings(label = '视频设置') {
@@ -1877,9 +1909,9 @@ function createVideoConfig() {
     },
     video: {
       provider: 'seedance' as const,
-      seedance: { baseUrl: '', apiKey: '', model: 'doubao-seedance-2-5-260628' },
-      kling: { baseUrl: '', accessKey: '', secretKey: '', model: 'kling-v2-1-master' },
-      veo: { baseUrl: '', apiKey: '', model: 'veo-3.1-generate-preview' },
+      seedance: { baseUrl: 'https://ark.cn-beijing.volces.com/api/v3', apiKey: '', model: 'doubao-seedance-2-5-260628' },
+      kling: { baseUrl: 'https://api-beijing.klingai.com', accessKey: '', secretKey: '', model: 'kling-v2-1-master' },
+      veo: { baseUrl: 'https://generativelanguage.googleapis.com/v1beta', apiKey: '', model: 'veo-3.1-generate-preview' },
       aiap: { baseUrl: 'https://api.aiapbot.com/v1', apiKey: '', model: 'lf/minimax-h3-highspeed' }
     }
   };

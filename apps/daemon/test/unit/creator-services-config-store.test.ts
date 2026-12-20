@@ -259,15 +259,37 @@ describe('CreatorServicesConfigStore', () => {
   it('defaults video.aiap when parsing a legacy config without the aiap section', () => {
     const legacy = createDefaultCreatorServicesConfig();
     const { aiap: _aiap, ...legacyVideo } = legacy.video;
-    const parsed = parseCreatorServicesConfig({
+    const first = parseCreatorServicesConfig({
       ...legacy,
       video: legacyVideo
     });
-    expect(parsed.video.aiap).toEqual({
+    expect(first.video.aiap).toEqual({
       baseUrl: 'https://api.aiapbot.com/v1',
       apiKey: '',
       model: 'lf/minimax-h3-highspeed'
     });
+    first.video.aiap.model = 'mutated-model';
+    const second = parseCreatorServicesConfig({
+      ...legacy,
+      video: legacyVideo
+    });
+    expect(second.video.aiap.model).toBe('lf/minimax-h3-highspeed');
+  });
+
+  it('retains blank video.aiap.apiKey only when the normalized baseUrl matches', () => {
+    const current = createDefaultCreatorServicesConfig();
+    current.video.aiap.baseUrl = 'https://api.aiapbot.com/v1';
+    current.video.aiap.apiKey = 'aiap-secret';
+
+    const sameBase = structuredClone(current);
+    sameBase.video.aiap.baseUrl = 'https://api.aiapbot.com/v1/';
+    sameBase.video.aiap.apiKey = '';
+    expect(retainCreatorServicesCredentials(sameBase, current).video.aiap.apiKey).toBe('aiap-secret');
+
+    const differentBase = structuredClone(current);
+    differentBase.video.aiap.baseUrl = 'https://other.example.test/v1';
+    differentBase.video.aiap.apiKey = '';
+    expect(retainCreatorServicesCredentials(differentBase, current).video.aiap.apiKey).toBe('');
   });
 
   it('redacts and retains the simplified TTS provider credentials', () => {

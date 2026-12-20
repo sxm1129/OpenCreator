@@ -1244,6 +1244,7 @@ function localVideoProviderReady(
   credentials: CreatorServicesCredentialField[],
   provider: VideoGenerationProvider
 ): boolean {
+  if (!config[provider].baseUrl.trim()) return false;
   if (provider !== 'veo' && !config[provider].model.trim()) return false;
   return provider === 'kling'
     ? credentials.includes('video.kling.accessKey') && credentials.includes('video.kling.secretKey')

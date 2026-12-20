@@ -13,7 +13,9 @@ import {
   type VideoGenerationStatus
 } from '@opencreator/protocol';
 import { randomBytes, randomUUID } from 'node:crypto';
-import { copyFile, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { createWriteStream } from 'node:fs';
+import { copyFile, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { once } from 'node:events';
 import { resolve } from 'node:path';
 import type { CreatorServicesConfig } from '@opencreator/protocol';
 import type { CreatorServicesConfigStore } from '../creator-services/config-store.js';
@@ -318,23 +320,57 @@ export function createVideoGenerationService(input: {
       if (!reader) {
         throw new VideoGenerationError('VIDEO_GENERATION_UPSTREAM_ERROR', 'The generated video result is empty', 502);
       }
-      const chunks: Buffer[] = [];
+      const targetPath = videoPath(stored.result.id);
+      const tempPath = `${targetPath}.${randomBytes(6).toString('hex')}.part`;
+      await mkdir(resultDir(stored.result.id), { recursive: true, mode: 0o700 });
+      const writer = createWriteStream(tempPath, { flags: 'wx', mode: 0o600 });
+      let writeError: unknown;
+      writer.on('error', err => { writeError = err; });
       let size = 0;
+      let renamed = false;
       try {
-        for (;;) {
-          const chunk = await reader.read();
-          if (chunk.done) break;
-          size += chunk.value.byteLength;
-          if (size > MAX_VIDEO_BYTES) {
-            await reader.cancel().catch(() => undefined);
-            throw new VideoGenerationError('VIDEO_GENERATION_UPSTREAM_ERROR', 'The video result is too large', 502);
+        try {
+          for (;;) {
+            if (writeError !== undefined) throw writeError;
+            const chunk = await reader.read();
+            if (chunk.done) break;
+            size += chunk.value.byteLength;
+            if (size > MAX_VIDEO_BYTES) {
+              await reader.cancel().catch(() => undefined);
+              throw new VideoGenerationError('VIDEO_GENERATION_UPSTREAM_ERROR', 'The video result is too large', 502);
+            }
+            if (!writer.write(chunk.value)) {
+              await once(writer, 'drain', { signal: operation.signal });
+            }
           }
-          chunks.push(Buffer.from(chunk.value));
+        } finally {
+          reader.releaseLock();
         }
-      } finally {
-        reader.releaseLock();
+        await new Promise<void>((resolveEnd, rejectEnd) => {
+          if (writeError !== undefined) {
+            rejectEnd(writeError);
+            return;
+          }
+          writer.end((err?: Error | null) => {
+            if (err) rejectEnd(err);
+            else resolveEnd();
+          });
+        });
+        if (size === 0 || size > MAX_VIDEO_BYTES) {
+          throw new VideoGenerationError('VIDEO_GENERATION_UPSTREAM_ERROR', 'The video provider returned an invalid video file', 502);
+        }
+        await rename(tempPath, targetPath);
+        renamed = true;
+        const result = completedVideoResult(stored.result, size, now().toISOString());
+        await writeStored({ ...stored, result });
+        return { ...stored, result };
+      } catch (error) {
+        writer.destroy();
+        if (renamed) await rm(targetPath, { force: true }).catch(() => undefined);
+        else await rm(tempPath, { force: true }).catch(() => undefined);
+        if (error instanceof VideoGenerationError) throw error;
+        throw error;
       }
-      return storeCompletedVideo(stored, Buffer.concat(chunks, size));
     } catch (error) {
       if (error instanceof VideoGenerationError) throw error;
       throw new VideoGenerationError(
@@ -352,18 +388,7 @@ export function createVideoGenerationService(input: {
     if (content.length === 0 || content.length > MAX_VIDEO_BYTES) {
       throw new VideoGenerationError('VIDEO_GENERATION_UPSTREAM_ERROR', 'The video provider returned an invalid video file', 502);
     }
-    const result: VideoGenerationResult = {
-      ...stored.result,
-      status: 'completed',
-      progress: 100,
-      fileName: `OpenCreator-video-${stored.result.id}.mp4`,
-      mime: 'video/mp4',
-      size: content.length,
-      progressKnown: true,
-      error: undefined,
-      publicFacts: undefined,
-      updatedAt: now().toISOString()
-    };
+    const result = completedVideoResult(stored.result, content.length, now().toISOString());
     try {
       await writeFile(videoPath(result.id), content, { mode: 0o600, flag: 'wx' });
       await writeStored({ ...stored, result });
@@ -1005,14 +1030,43 @@ async function requestVideoJson(input: {
       failure.publicFacts
     );
   }
-  const payload: unknown = input.provider === 'veo' ? await readOmniJson(response) : await response.json();
+  const payload: unknown = input.provider === 'veo'
+    ? await readBoundedJson(response, MAX_OMNI_JSON_BYTES, 'Gemini Omni Flash', false)
+    : input.provider === 'aiap'
+      ? await readBoundedJson(response, MAX_JSON_BYTES, 'AIAP MaaS', true)
+      : await response.json();
   if (!isRecord(payload)) invalidRemoteJob('Video provider');
   return payload;
 }
 
-async function readOmniJson(response: Response): Promise<unknown> {
+function completedVideoResult(
+  current: VideoGenerationResult,
+  size: number,
+  updatedAt: string
+): VideoGenerationResult {
+  return {
+    ...current,
+    status: 'completed',
+    phase: undefined,
+    progress: 100,
+    fileName: `OpenCreator-video-${current.id}.mp4`,
+    mime: 'video/mp4',
+    size,
+    progressKnown: true,
+    error: undefined,
+    publicFacts: undefined,
+    updatedAt
+  };
+}
+
+async function readBoundedJson(
+  response: Response,
+  maxBytes: number,
+  providerLabel: string,
+  explicitTooLarge: boolean
+): Promise<unknown> {
   const reader = response.body?.getReader();
-  if (reader === undefined) invalidRemoteJob('Gemini Omni Flash');
+  if (reader === undefined) invalidRemoteJob(providerLabel);
   const chunks: Uint8Array[] = [];
   let size = 0;
   try {
@@ -1020,9 +1074,12 @@ async function readOmniJson(response: Response): Promise<unknown> {
       const chunk = await reader.read();
       if (chunk.done) break;
       size += chunk.value.byteLength;
-      if (size > MAX_OMNI_JSON_BYTES) {
+      if (size > maxBytes) {
         await reader.cancel().catch(() => undefined);
-        invalidRemoteJob('Gemini Omni Flash');
+        if (explicitTooLarge) {
+          throw new VideoGenerationError('VIDEO_GENERATION_UPSTREAM_ERROR', `${providerLabel} JSON response is too large`, 502);
+        }
+        invalidRemoteJob(providerLabel);
       }
       chunks.push(chunk.value);
     }
@@ -1032,7 +1089,7 @@ async function readOmniJson(response: Response): Promise<unknown> {
   try {
     return JSON.parse(Buffer.concat(chunks, size).toString('utf8')) as unknown;
   } catch {
-    return invalidRemoteJob('Gemini Omni Flash');
+    return invalidRemoteJob(providerLabel);
   }
 }
 

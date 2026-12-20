@@ -99,7 +99,7 @@ const videoConfigSchema = z.object({
   seedance: openAiCompatibleSchema,
   kling: klingAiSchema,
   veo: openAiCompatibleSchema,
-  aiap: openAiCompatibleSchema.default(videoConfigDefault.aiap)
+  aiap: openAiCompatibleSchema.default(() => structuredClone(videoConfigDefault.aiap))
 }).strict();
 const legacyVideoConfigSchema = z.object({
   provider: z.literal('openai-compatible'),
@@ -492,7 +492,9 @@ export function retainCreatorServicesCredentials(
   retainBlank(() => merged.video.kling.accessKey, value => { merged.video.kling.accessKey = value; }, current.video.kling.accessKey);
   retainBlank(() => merged.video.kling.secretKey, value => { merged.video.kling.secretKey = value; }, current.video.kling.secretKey);
   retainBlank(() => merged.video.veo.apiKey, value => { merged.video.veo.apiKey = value; }, current.video.veo.apiKey);
-  retainBlank(() => merged.video.aiap.apiKey, value => { merged.video.aiap.apiKey = value; }, current.video.aiap.apiKey);
+  if (merged.video.aiap.baseUrl.trim().replace(/\/+$/, '') === current.video.aiap.baseUrl.trim().replace(/\/+$/, '')) {
+    retainBlank(() => merged.video.aiap.apiKey, value => { merged.video.aiap.apiKey = value; }, current.video.aiap.apiKey);
+  }
   for (const path of clearCredentials) writePath(merged, path, '');
   return merged;
 }
