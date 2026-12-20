@@ -109,8 +109,7 @@ export function assertCreatorPresetStageRequirement(input: {
     if (
       !hasVideoCredentials(input.services, provider)
       || model === undefined
-      || allowedModels === undefined
-      || !allowedModels.includes(model)
+      || (provider !== 'aiap' && (allowedModels === undefined || !allowedModels.includes(model)))
     ) {
       missingRequirement(service, provider, model);
     }
@@ -239,7 +238,7 @@ function hasVideoCredentials(
     return services.video.kling.accessKey.trim() !== ''
       && services.video.kling.secretKey.trim() !== '';
   }
-  if (provider === 'seedance' || provider === 'veo') {
+  if (provider === 'seedance' || provider === 'veo' || provider === 'aiap') {
     return services.video[provider].apiKey.trim() !== '';
   }
   return false;

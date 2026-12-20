@@ -70,14 +70,16 @@ const googleOmniSizes = sizes.filter(size => googleOmniVideoSizes.some(value => 
 const providers: Array<{ value: VideoGenerationProvider; zh: string; en: string }> = [
   { value: 'seedance', zh: 'Seedance', en: 'Seedance' },
   { value: 'kling', zh: '可灵', en: 'Kling' },
-  { value: 'veo', zh: 'Gemini Omni Flash', en: 'Gemini Omni Flash' }
+  { value: 'veo', zh: 'Gemini Omni Flash', en: 'Gemini Omni Flash' },
+  { value: 'aiap', zh: 'AIAP MaaS', en: 'AIAP MaaS' }
 ];
 const localVideoModelId = '__local_video__';
 
 const providerDurations: Record<VideoGenerationProvider, readonly VideoGenerationDuration[]> = {
   seedance: [5, 10],
   kling: [5, 10],
-  veo: googleOmniVideoDurations
+  veo: googleOmniVideoDurations,
+  aiap: [5, 10]
 };
 const modelLabels: Record<string, string> = {
   'doubao-seedance-2-5-260628': 'Seedance 2.5',
@@ -89,7 +91,10 @@ const modelLabels: Record<string, string> = {
   'doubao-seedance-1-0-pro-250528': 'Seedance 1.0 Pro',
   'kling-v2-1-master': 'Kling 2.1 Master',
   'veo-3.1-generate-preview': 'Veo 3.1',
-  [defaultVideoGenerationModels.veo]: 'Gemini Omni 1.2 Flash'
+  [defaultVideoGenerationModels.veo]: 'Gemini Omni 1.2 Flash',
+  'lf/minimax-h3-highspeed': 'MiniMax H3 Highspeed (AIAP)',
+  'lf/wan3.0-video': 'Wan 3.0 Video (AIAP)',
+  'lf/doubao-seedance-2.0': 'Seedance 2.0 (AIAP)'
 };
 
 const samplePromptZh = '一辆复古红色跑车沿着海岸公路行驶，黄昏金色阳光，低机位跟拍，海风吹动路边植物，电影级真实质感，镜头运动平稳';
@@ -217,7 +222,9 @@ export default function VideoGenerationWorkspace(props: {
   const resolutionSizes = availableSizes.filter(item => item.ratio === selectedSize.ratio);
   const referenceDuration = official.model?.videoOptions?.referenceDuration;
   const hasReferenceImage = !!referenceImageFile || (session?.job.artifacts ?? []).some(artifact => artifact.id === session?.state.referenceImageArtifactId && artifact.kind === 'reference_image') || videoReferences.some(ref => ref.role === 'image');
-  const referenceSupported = !usingOfficial || official.model?.capabilities.includes('image_to_video') === true;
+  const referenceSupported = usingOfficial
+    ? official.model?.capabilities.includes('image_to_video') === true
+    : provider !== 'aiap';
   const durations = usingOfficial ? (official.model?.durations ?? []).filter(value => !referenceDuration || !hasReferenceImage || value === referenceDuration) : providerDurations[provider];
   const serviceReady = (usingOfficial
     ? official.ready && availableSizes.length > 0 && durations.length > 0 : localConfigured);
@@ -608,12 +615,12 @@ export default function VideoGenerationWorkspace(props: {
         'Gemini Omni Flash stöder inte kvadratisk video. Välj liggande eller stående format.'));
       return;
     }
-    if (!usingOfficial && savedVideoImage) {
-      setError(l('请重新上传参考图后使用本地视频服务', 'Upload the reference image again to use a local video service'));
+    if (hasReferenceImage && !referenceSupported) {
+      setError(l('当前模型不支持参考图', 'The selected model does not support reference images'));
       return;
     }
-    if (usingOfficial && hasReferenceImage && !referenceSupported) {
-      setError(l('当前模型不支持参考图', 'The selected model does not support reference images'));
+    if (!usingOfficial && savedVideoImage) {
+      setError(l('请重新上传参考图后使用本地视频服务', 'Upload the reference image again to use a local video service'));
       return;
     }
     const referenceIssue = usingOfficial
@@ -1197,13 +1204,13 @@ function readString(value: CreatorJson | undefined): string {
 }
 
 function readProvider(value: CreatorJson | undefined): VideoGenerationProvider {
-  return value === 'kling' || value === 'veo' ? value : 'seedance';
+  return value === 'kling' || value === 'veo' || value === 'aiap' ? value : 'seedance';
 }
 
 function readOptionalProvider(
   value: CreatorJson | undefined
 ): VideoGenerationProvider | undefined {
-  return value === 'seedance' || value === 'kling' || value === 'veo'
+  return value === 'seedance' || value === 'kling' || value === 'veo' || value === 'aiap'
     ? value
     : undefined;
 }
@@ -1227,7 +1234,8 @@ function videoModelDefaults(
       ? defaultVideoGenerationModels.seedance
       : config.video.seedance.model.trim() || defaultVideoGenerationModels.seedance,
     kling: config.video.kling.model.trim() || defaultVideoGenerationModels.kling,
-    veo: defaultVideoGenerationModels.veo
+    veo: defaultVideoGenerationModels.veo,
+    aiap: config.video.aiap.model.trim() || defaultVideoGenerationModels.aiap
   };
 }
 

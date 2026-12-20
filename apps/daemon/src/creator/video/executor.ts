@@ -399,7 +399,7 @@ function isRetryableRefreshError(error: unknown): boolean {
 }
 
 function readProvider(value: CreatorJson | undefined): VideoGenerationProvider {
-  return value === 'kling' || value === 'veo' ? value : 'seedance';
+  return value === 'kling' || value === 'veo' || value === 'aiap' ? value : 'seedance';
 }
 
 function readSize(value: CreatorJson | undefined): VideoGenerationSize {

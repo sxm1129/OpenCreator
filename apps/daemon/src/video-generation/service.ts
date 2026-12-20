@@ -12,7 +12,7 @@ import {
   type VideoGenerationResult,
   type VideoGenerationStatus
 } from '@opencreator/protocol';
-import { randomBytes } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { copyFile, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import type { CreatorServicesConfig } from '@opencreator/protocol';
@@ -24,7 +24,8 @@ import {
   creatorServiceErrorInfo,
   creatorServiceFailureFacts,
   fetchCreatorService,
-  isRecord
+  isRecord,
+  openAiCompatibleEndpoint
 } from '../creator-services/upstream-fetch.js';
 import { publicFactsFromFailure } from '../creator/public-error-facts.js';
 import type { GatewayCreatorBinding } from '../gateway/creator-service-source.js';
@@ -39,12 +40,28 @@ const MAX_OMNI_JSON_BYTES = 64 * 1024 * 1024;
 const REQUEST_TIMEOUT_MS = 180_000;
 const DOWNLOAD_TIMEOUT_MS = 10 * 60_000;
 const SAFE_RESULT_ID = /^[A-Za-z0-9_-]{12,64}$/;
-const videoProviders = ['seedance', 'kling', 'veo'] as const;
+const DEFAULT_AIAP_VIDEO_BASE_URL = 'https://api.aiapbot.com/v1';
+const MAX_AIAP_REDIRECTS = 3;
+const videoProviders = ['seedance', 'kling', 'veo', 'aiap'] as const;
+
+type AiapVideoQuote = {
+  id: string;
+  expiresAt?: string;
+  estimatedCostAmount?: string;
+  currency?: string;
+};
+
+type AiapVideoSubmit = {
+  params: Record<string, unknown>;
+};
 
 type StoredVideoGeneration = {
   result: VideoGenerationResult;
   upstreamId: string;
   generationMode?: 'text-to-video' | 'image-to-video';
+  idempotencyKey?: string;
+  quote?: AiapVideoQuote;
+  aiapSubmit?: AiapVideoSubmit;
   gateway?: { accountId: string; bindingVersion: string; logicalId: string; params: Record<string, unknown> };
 };
 
@@ -196,6 +213,9 @@ export function createVideoGenerationService(input: {
       options.onDownloadStart?.();
       return storeCompletedVideo(stored, readOmniVideo(payload));
     }
+    if (stored.result.provider === 'aiap') {
+      return downloadAiapVideo(stored, config, options);
+    }
     const download = resolveVideoDownload(stored, payload);
     options.onDownloadStart?.();
     const operation = operationSignal(options.signal, DOWNLOAD_TIMEOUT_MS);
@@ -227,6 +247,105 @@ export function createVideoGenerationService(input: {
     }
     const content = Buffer.from(await response.arrayBuffer());
     return storeCompletedVideo(stored, content);
+  }
+
+  async function downloadAiapVideo(
+    stored: StoredVideoGeneration,
+    config: CreatorServicesConfig,
+    options: VideoGenerationOperationOptions = {}
+  ): Promise<StoredVideoGeneration> {
+    const settings = config.video.aiap;
+    requireApiKey(settings.apiKey, 'aiap');
+    if (!isAiapJobId(stored.upstreamId)) invalidRemoteJob('AIAP MaaS');
+    const initialEndpoint = appendEndpointPath(
+      aiapVideoEndpoint(settings.baseUrl, 'video/jobs'),
+      `${encodeURIComponent(stored.upstreamId)}/result`
+    );
+    const apiOrigin = initialEndpoint.origin;
+    options.onDownloadStart?.();
+    const operation = operationSignal(options.signal, DOWNLOAD_TIMEOUT_MS);
+    try {
+      let current = initialEndpoint;
+      let sendAuth = true;
+      let response: Response | undefined;
+      for (let redirects = 0; ; redirects++) {
+        const headers: Record<string, string> = sendAuth
+          ? { Authorization: `Bearer ${settings.apiKey}` }
+          : {};
+        const nextResponse = await fetchCreatorService({
+          endpoint: current,
+          method: 'GET',
+          headers,
+          proxy: config.proxy.trim(),
+          signal: operation.signal,
+          redirect: 'manual',
+          maxResponseBytes: MAX_VIDEO_BYTES,
+          fetchImpl: input.fetchImpl
+        });
+        if ([301, 302, 303, 307, 308].includes(nextResponse.status)) {
+          await nextResponse.body?.cancel().catch(() => undefined);
+          if (redirects >= MAX_AIAP_REDIRECTS) {
+            throw new VideoGenerationError('VIDEO_GENERATION_UPSTREAM_ERROR', 'Too many video download redirects', 502);
+          }
+          const location = nextResponse.headers.get('location');
+          if (!location) {
+            throw new VideoGenerationError('VIDEO_GENERATION_UPSTREAM_ERROR', 'The video provider returned an invalid redirect', 502);
+          }
+          let nextUrl: URL;
+          try {
+            nextUrl = new URL(location, current);
+          } catch {
+            throw new VideoGenerationError('VIDEO_GENERATION_UPSTREAM_ERROR', 'The video provider returned an invalid redirect URL', 502);
+          }
+          if (nextUrl.protocol !== 'https:' && nextUrl.protocol !== 'http:') {
+            throw new VideoGenerationError('VIDEO_GENERATION_UPSTREAM_ERROR', 'The video provider returned an unsupported redirect URL', 502);
+          }
+          if (initialEndpoint.protocol === 'https:' && nextUrl.protocol !== 'https:') {
+            throw new VideoGenerationError('VIDEO_GENERATION_UPSTREAM_ERROR', 'The video provider returned an insecure redirect URL', 502);
+          }
+          if (nextUrl.origin !== apiOrigin) sendAuth = false;
+          current = nextUrl;
+          continue;
+        }
+        response = nextResponse;
+        break;
+      }
+      if (!response.ok) {
+        const failure = await creatorServiceErrorInfo(response, 'Video download', 'aiap');
+        throw new VideoGenerationError('VIDEO_GENERATION_UPSTREAM_ERROR', failure.message, 502, failure.publicFacts);
+      }
+      const reader = response.body?.getReader();
+      if (!reader) {
+        throw new VideoGenerationError('VIDEO_GENERATION_UPSTREAM_ERROR', 'The generated video result is empty', 502);
+      }
+      const chunks: Buffer[] = [];
+      let size = 0;
+      try {
+        for (;;) {
+          const chunk = await reader.read();
+          if (chunk.done) break;
+          size += chunk.value.byteLength;
+          if (size > MAX_VIDEO_BYTES) {
+            await reader.cancel().catch(() => undefined);
+            throw new VideoGenerationError('VIDEO_GENERATION_UPSTREAM_ERROR', 'The video result is too large', 502);
+          }
+          chunks.push(Buffer.from(chunk.value));
+        }
+      } finally {
+        reader.releaseLock();
+      }
+      return storeCompletedVideo(stored, Buffer.concat(chunks, size));
+    } catch (error) {
+      if (error instanceof VideoGenerationError) throw error;
+      throw new VideoGenerationError(
+        'VIDEO_GENERATION_UPSTREAM_ERROR',
+        'The generated video could not be downloaded',
+        502,
+        publicFactsFromFailure(error, 'aiap', { timedOut: operation.signal.aborted && options.signal?.aborted !== true })
+      );
+    } finally {
+      operation.cleanup();
+    }
   }
 
   async function storeCompletedVideo(stored: StoredVideoGeneration, content: Buffer): Promise<StoredVideoGeneration> {
@@ -299,6 +418,90 @@ export function createVideoGenerationService(input: {
         return refreshGateway(stored, options);
       }
       const config = await input.configStore.read();
+      if (request.provider === 'aiap') {
+        const operation = operationSignal(options.signal, REQUEST_TIMEOUT_MS);
+        let prepared: { model: string; params: Record<string, unknown>; quote: AiapVideoQuote };
+        try {
+          prepared = await createAiapVideoQuote(request, config, operation.signal, input.fetchImpl, now);
+        } catch (error) {
+          if (error instanceof VideoGenerationError) throw error;
+          throw new VideoGenerationError('VIDEO_GENERATION_UPSTREAM_ERROR', 'The video generation provider could not be reached', 502,
+            publicFactsFromFailure(error, request.provider, { timedOut: operation.signal.aborted && options.signal?.aborted !== true }));
+        } finally {
+          operation.cleanup();
+        }
+        const id = createId();
+        validateResultId(id);
+        const timestamp = now().toISOString();
+        let stored: StoredVideoGeneration = {
+          upstreamId: '',
+          generationMode: 'text-to-video',
+          idempotencyKey: randomUUID(),
+          quote: prepared.quote,
+          aiapSubmit: { params: prepared.params },
+          result: {
+            id,
+            prompt: request.prompt.trim(),
+            provider: 'aiap',
+            model: prepared.model,
+            videoSize: request.size,
+            duration: request.duration,
+            status: 'queued',
+            phase: 'preparing',
+            progress: 0,
+            progressKnown: false,
+            createdAt: timestamp,
+            updatedAt: timestamp
+          }
+        };
+        await writeStored(stored);
+        options.onPending?.(id);
+        const submitOperation = operationSignal(options.signal, REQUEST_TIMEOUT_MS);
+        let remote: RemoteVideoJob;
+        try {
+          remote = await submitAiapVideoJob(stored, config, submitOperation.signal, input.fetchImpl);
+        } catch (error) {
+          const wrapped = error instanceof VideoGenerationError
+            ? error
+            : new VideoGenerationError('VIDEO_GENERATION_UPSTREAM_ERROR', 'The video generation provider could not be reached', 502,
+              publicFactsFromFailure(error, 'aiap', { timedOut: submitOperation.signal.aborted && options.signal?.aborted !== true }));
+          const definite = isDefiniteHttpRejection(wrapped);
+          stored = {
+            ...stored,
+            result: {
+              ...stored.result,
+              status: definite ? 'failed' : stored.result.status,
+              phase: definite ? undefined : 'reconciling',
+              error: wrapped.message,
+              publicFacts: wrapped.publicFacts,
+              updatedAt: now().toISOString()
+            }
+          };
+          await writeStored(stored).catch(() => undefined);
+          throw wrapped;
+        } finally {
+          submitOperation.cleanup();
+        }
+        stored = {
+          ...stored,
+          upstreamId: remote.upstreamId,
+          result: {
+            ...stored.result,
+            status: remote.status === 'completed' ? 'in_progress' : remote.status,
+            phase: remote.status === 'completed' ? 'downloading' : undefined,
+            progress: remote.status === 'completed' ? Math.max(90, stored.result.progress) : remote.progress,
+            progressKnown: remote.status === 'completed' ? true : remote.progressKnown,
+            error: remote.error,
+            publicFacts: remote.publicFacts,
+            updatedAt: now().toISOString()
+          }
+        };
+        await writeStored(stored);
+        if (remote.status === 'completed') {
+          stored = await completeFromPayload(stored, remote.payload, config, options);
+        }
+        return stored.result;
+      }
       const operation = operationSignal(options.signal, REQUEST_TIMEOUT_MS);
       let remote: RemoteVideoJob;
       try {
@@ -368,28 +571,52 @@ export function createVideoGenerationService(input: {
       const operation = operationSignal(options.signal, REQUEST_TIMEOUT_MS);
       let remote: RemoteVideoJob;
       try {
-        remote = await refreshRemoteVideoJob(stored, config, operation.signal, input.fetchImpl);
+        if (stored.result.provider === 'aiap' && !stored.upstreamId && stored.aiapSubmit) {
+          remote = await submitAiapVideoJob(stored, config, operation.signal, input.fetchImpl);
+        } else {
+          remote = await refreshRemoteVideoJob(stored, config, operation.signal, input.fetchImpl);
+        }
       } catch (error) {
-        if (error instanceof VideoGenerationError) throw error;
-        throw new VideoGenerationError('VIDEO_GENERATION_UPSTREAM_ERROR', 'The video generation status could not be refreshed', 502,
-          publicFactsFromFailure(error, stored.result.provider, { timedOut: operation.signal.aborted && options.signal?.aborted !== true }));
+        const wrapped = error instanceof VideoGenerationError
+          ? error
+          : new VideoGenerationError('VIDEO_GENERATION_UPSTREAM_ERROR', 'The video generation status could not be refreshed', 502,
+            publicFactsFromFailure(error, stored.result.provider, { timedOut: operation.signal.aborted && options.signal?.aborted !== true }));
+        if (stored.result.provider === 'aiap' && !stored.upstreamId && isDefiniteHttpRejection(wrapped)) {
+          stored = {
+            ...stored,
+            result: {
+              ...stored.result,
+              status: 'failed',
+              phase: undefined,
+              error: wrapped.message,
+              publicFacts: wrapped.publicFacts,
+              updatedAt: now().toISOString()
+            }
+          };
+          await writeStored(stored);
+          return stored.result;
+        }
+        throw wrapped;
       } finally {
         operation.cleanup();
       }
 
       stored = {
         ...stored,
+        upstreamId: remote.upstreamId,
         result: {
           ...stored.result,
-          status: remote.status,
-          progress: remote.progress,
-          progressKnown: remote.progressKnown,
+          status: remote.status === 'completed' ? 'in_progress' : remote.status,
+          phase: remote.status === 'completed' ? 'downloading' : undefined,
+          progress: remote.status === 'completed' ? Math.max(90, stored.result.progress) : remote.progress,
+          progressKnown: remote.status === 'completed' ? true : remote.progressKnown,
           error: remote.error,
           publicFacts: remote.publicFacts,
           updatedAt: now().toISOString()
         }
       };
       if (remote.status === 'completed') {
+        await writeStored(stored);
         stored = await completeFromPayload(stored, remote.payload, config, options);
       } else {
         await writeStored(stored);
@@ -485,6 +712,12 @@ async function refreshRemoteVideoJob(
     if (!isOmniInteractionId(stored.upstreamId)) invalidRemoteJob('Gemini Omni Flash');
     endpoint = appendEndpointPath(omniInteractionsEndpoint(settings.baseUrl), stored.upstreamId);
     headers = { 'x-goog-api-key': settings.apiKey };
+  } else if (provider === 'aiap') {
+    const settings = config.video.aiap;
+    requireApiKey(settings.apiKey, 'aiap');
+    if (!isAiapJobId(stored.upstreamId)) invalidRemoteJob('AIAP MaaS');
+    endpoint = appendEndpointPath(aiapVideoEndpoint(settings.baseUrl, 'video/jobs'), encodeURIComponent(stored.upstreamId));
+    headers = { Authorization: `Bearer ${settings.apiKey}` };
   } else {
     const settings = config.video.seedance;
     requireApiKey(settings.apiKey, 'seedance');
@@ -622,6 +855,122 @@ function omniInteractionsEndpoint(baseUrl: string): URL {
   return creatorProviderEndpoint(baseUrl, 'https://generativelanguage.googleapis.com/v1beta', 'interactions');
 }
 
+function aiapVideoEndpoint(baseUrl: string, resource: string): URL {
+  return openAiCompatibleEndpoint(baseUrl.trim() || DEFAULT_AIAP_VIDEO_BASE_URL, resource);
+}
+
+function isAiapJobId(value: unknown): value is string {
+  return typeof value === 'string'
+    && value !== '.'
+    && value !== '..'
+    && /^[A-Za-z0-9._:-]{1,200}$/.test(value);
+}
+
+async function createAiapVideoQuote(
+  request: CreateVideoGenerationRequest,
+  config: CreatorServicesConfig,
+  signal: AbortSignal,
+  fetchImpl: typeof fetch | undefined,
+  now: () => Date
+): Promise<{ model: string; params: Record<string, unknown>; quote: AiapVideoQuote }> {
+  const settings = config.video.aiap;
+  requireApiKey(settings.apiKey, 'aiap');
+  const model = requestedModel(
+    request.model,
+    settings.model,
+    defaultVideoGenerationModels.aiap
+  );
+  const params: Record<string, unknown> = {
+    model,
+    prompt: request.prompt.trim(),
+    resolution: '720p',
+    ratio: videoAspectRatio(request.size),
+    duration: request.duration
+  };
+  const preflightPayload = await requestVideoJson({
+    provider: 'aiap',
+    endpoint: aiapVideoEndpoint(settings.baseUrl, 'video/generations/preflight'),
+    method: 'POST',
+    headers: { Authorization: `Bearer ${settings.apiKey}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify(params),
+    config,
+    signal,
+    fetchImpl
+  });
+  const quoteData = isRecord(preflightPayload.data) ? preflightPayload.data : preflightPayload;
+  const quoteId = readString(quoteData, ['quote_id'])?.trim();
+  const expiresAt = readString(quoteData, ['expires_at']);
+  const expiresAtMs = expiresAt === undefined ? Number.NaN : Date.parse(expiresAt);
+  if (!quoteId || !Number.isFinite(expiresAtMs) || expiresAtMs <= now().getTime()) {
+    throw new VideoGenerationError(
+      'VIDEO_GENERATION_UPSTREAM_ERROR',
+      'AIAP MaaS returned a missing or expired video quote',
+      502
+    );
+  }
+  const rawCost = quoteData.estimated_cost_amount;
+  const estimatedCostAmount = typeof rawCost === 'string' && rawCost.trim()
+    ? rawCost.trim()
+    : typeof rawCost === 'number' && Number.isFinite(rawCost)
+      ? String(rawCost)
+      : undefined;
+  const currency = readString(quoteData, ['currency']);
+  return {
+    model,
+    params,
+    quote: {
+      id: quoteId,
+      ...(expiresAt ? { expiresAt } : {}),
+      ...(estimatedCostAmount ? { estimatedCostAmount } : {}),
+      ...(currency ? { currency } : {})
+    }
+  };
+}
+
+async function submitAiapVideoJob(
+  stored: StoredVideoGeneration,
+  config: CreatorServicesConfig,
+  signal: AbortSignal,
+  fetchImpl: typeof fetch | undefined
+): Promise<RemoteVideoJob> {
+  const settings = config.video.aiap;
+  requireApiKey(settings.apiKey, 'aiap');
+  if (!stored.idempotencyKey || !stored.quote?.id || !stored.aiapSubmit) {
+    throw new VideoGenerationError(
+      'VIDEO_GENERATION_STORAGE_FAILED',
+      'AIAP MaaS submission state is incomplete',
+      500
+    );
+  }
+  const payload = await requestVideoJson({
+    provider: 'aiap',
+    endpoint: aiapVideoEndpoint(settings.baseUrl, 'video/generations'),
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${settings.apiKey}`,
+      'Content-Type': 'application/json',
+      'Idempotency-Key': stored.idempotencyKey
+    },
+    body: JSON.stringify({ ...stored.aiapSubmit.params, quote_id: stored.quote.id }),
+    config,
+    signal,
+    fetchImpl
+  });
+  const upstreamId = readString(payload, ['job_id'])
+    ?? readString(payload, ['id'])
+    ?? readString(payload, ['data', 'job_id'])
+    ?? readString(payload, ['data', 'id']);
+  if (!isAiapJobId(upstreamId)) invalidRemoteJob('AIAP MaaS');
+  return normalizeRemoteVideoJob('aiap', upstreamId, stored.result.model, payload);
+}
+
+function isDefiniteHttpRejection(error: VideoGenerationError): boolean {
+  const status = error.publicFacts?.httpStatus;
+  if (status === undefined) return false;
+  return [400, 401, 402, 403, 404, 422, 429].includes(status)
+    || (status === 409 && error.publicFacts?.upstreamCode === 'VIDEO_QUOTE_CHANGED');
+}
+
 function isOmniInteractionId(value: unknown): value is string {
   return typeof value === 'string' && /^[A-Za-z0-9_-]{1,512}$/.test(value);
 }
@@ -643,7 +992,7 @@ async function requestVideoJson(input: {
     body: input.body,
     proxy: input.config.proxy.trim(),
     signal: input.signal,
-    ...(input.provider === 'veo' ? { redirect: 'manual' as const } : {}),
+    ...(input.provider === 'veo' || input.provider === 'aiap' ? { redirect: 'manual' as const } : {}),
     maxResponseBytes: input.provider === 'veo' ? MAX_OMNI_JSON_BYTES : MAX_JSON_BYTES,
     fetchImpl: input.fetchImpl
   });
@@ -717,13 +1066,19 @@ function normalizeRemoteVideoJob(
       invalidRemoteJob('Gemini Omni Flash');
     }
     rawStatus = payload.status === 'requires_action' || payload.status === 'incomplete' ? 'failed' : payload.status;
+  } else if (provider === 'aiap') {
+    rawStatus = readValue(payload, ['status']) ?? readValue(payload, ['data', 'status']);
+    progress = readValue(payload, ['progress']) ?? readValue(payload, ['data', 'progress']);
   } else {
     rawStatus = payload.status;
     progress = payload.progress;
   }
   const status = normalizeStatus(rawStatus);
   const normalizedProgress = readProgress(progress, status);
-  const publicFacts = status === 'failed' ? creatorServiceFailureFacts(payload, provider) : undefined;
+  const failurePayload = provider === 'aiap' && status === 'failed'
+    ? buildAiapFailurePayload(payload)
+    : payload;
+  const publicFacts = status === 'failed' ? creatorServiceFailureFacts(failurePayload, provider) : undefined;
   return {
     upstreamId,
     model,
@@ -903,10 +1258,45 @@ function validateRequest(request: CreateVideoGenerationRequest, validateProvider
   if (validateProvider && !validDurations.includes(request.duration)) {
     throw new VideoGenerationError('VALIDATION_FAILED', `video duration is not supported by ${request.provider}`, 400);
   }
+  if (validateProvider && request.provider === 'aiap' && request.referenceImage !== undefined) {
+    throw new VideoGenerationError(
+      'VALIDATION_FAILED',
+      'AIAP MaaS video generation does not yet support reference images',
+      400
+    );
+  }
   validateReferenceImage(request.referenceImage);
   if (request.references !== undefined && (!Array.isArray(request.references) || request.references.length > 50 || request.references.some(ref => !isRecord(ref) || !['image','video','audio','firstFrame','lastFrame'].includes(ref.role) || typeof ref.assetId !== 'string' || !/^ocasset_[a-f0-9]{48}$/.test(ref.assetId)))) throw new VideoGenerationError('VALIDATION_FAILED', 'Invalid video references', 400);
   if (['firstFrame', 'lastFrame'].some(role => (request.references ?? []).filter(ref => ref.role === role).length > 1)) throw new VideoGenerationError('VALIDATION_FAILED', 'Duplicate video frame references', 400);
   if (validateProvider && (request.references?.length || request.generateAudio !== undefined)) throw new VideoGenerationError('VALIDATION_FAILED', 'These video options require official services', 400);
+}
+
+function buildAiapFailurePayload(payload: Record<string, unknown>): Record<string, unknown> {
+  const data = isRecord(payload.data) ? payload.data : undefined;
+  const diagnosis = payload.diagnosis ?? data?.diagnosis;
+  const requestId = payload.request_id ?? payload.requestId ?? data?.request_id ?? data?.requestId;
+  const existingError = isRecord(payload.error)
+    ? payload.error
+    : isRecord(data?.error)
+      ? data.error
+      : undefined;
+  const firstNonEmpty = (...values: unknown[]): string | undefined => (
+    values.find((value): value is string => typeof value === 'string' && value.trim().length > 0)?.trim()
+  );
+  const diagCode = isRecord(diagnosis) ? firstNonEmpty(diagnosis.code, diagnosis.category) : undefined;
+  const diagMessage = isRecord(diagnosis)
+    ? firstNonEmpty(diagnosis.message, diagnosis.reason, diagnosis.summary)
+    : firstNonEmpty(diagnosis);
+  if (diagCode === undefined && diagMessage === undefined) return payload;
+  return {
+    ...payload,
+    error: {
+      ...(existingError ?? {}),
+      ...(diagCode === undefined ? {} : { code: diagCode }),
+      ...(diagMessage === undefined ? {} : { message: diagMessage })
+    },
+    ...(requestId === undefined ? {} : { request_id: requestId })
+  };
 }
 
 function validateReferenceImage(referenceImage: CreateVideoGenerationRequest['referenceImage']) {
@@ -949,6 +1339,9 @@ function isStoredVideoGeneration(value: unknown): value is StoredVideoGeneration
       || value.generationMode === 'text-to-video'
       || value.generationMode === 'image-to-video'
     )
+    && (value.idempotencyKey === undefined || typeof value.idempotencyKey === 'string')
+    && (value.quote === undefined || (isRecord(value.quote) && typeof value.quote.id === 'string' && value.quote.id.trim().length > 0))
+    && (value.aiapSubmit === undefined || (isRecord(value.aiapSubmit) && isRecord(value.aiapSubmit.params)))
     && isVideoGenerationResult(value.result, isRecord(value.gateway));
 }
 

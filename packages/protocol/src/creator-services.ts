@@ -144,10 +144,11 @@ export type CreatorServicesConfig = {
     codexNative: Record<never, never>;
   };
   video: {
-    provider: 'seedance' | 'kling' | 'veo';
+    provider: 'seedance' | 'kling' | 'veo' | 'aiap';
     seedance: OpenAiCompatibleConfig;
     kling: KlingAiConfig;
     veo: OpenAiCompatibleConfig;
+    aiap: OpenAiCompatibleConfig;
   };
 };
 
@@ -268,7 +269,8 @@ export type CreatorServicesCredentialField =
   | 'video.seedance.apiKey'
   | 'video.kling.accessKey'
   | 'video.kling.secretKey'
-  | 'video.veo.apiKey';
+  | 'video.veo.apiKey'
+  | 'video.aiap.apiKey';
 
 export const defaultVolcengineSpeechBaseUrl = 'https://openspeech.bytedance.com';
 export const defaultVolcengineAsrResourceId = 'volc.seedasr.auc';
@@ -392,6 +394,11 @@ export function createDefaultCreatorServicesConfig(): CreatorServicesConfig {
         baseUrl: 'https://generativelanguage.googleapis.com/v1beta',
         apiKey: '',
         model: defaultVideoGenerationModels.veo
+      },
+      aiap: {
+        baseUrl: 'https://api.aiapbot.com/v1',
+        apiKey: '',
+        model: defaultVideoGenerationModels.aiap
       }
     }
   };

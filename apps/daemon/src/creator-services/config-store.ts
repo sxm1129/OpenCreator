@@ -95,10 +95,11 @@ const legacyImageConfigSchema = z.object({
   openai: value.openai
 }));
 const videoConfigSchema = z.object({
-  provider: z.enum(['seedance', 'kling', 'veo']),
+  provider: z.enum(['seedance', 'kling', 'veo', 'aiap']),
   seedance: openAiCompatibleSchema,
   kling: klingAiSchema,
-  veo: openAiCompatibleSchema
+  veo: openAiCompatibleSchema,
+  aiap: openAiCompatibleSchema.default(videoConfigDefault.aiap)
 }).strict();
 const legacyVideoConfigSchema = z.object({
   provider: z.literal('openai-compatible'),
@@ -339,7 +340,8 @@ export const creatorCredentialPaths = [
   'video.seedance.apiKey',
   'video.kling.accessKey',
   'video.kling.secretKey',
-  'video.veo.apiKey'
+  'video.veo.apiKey',
+  'video.aiap.apiKey'
 ] as const;
 
 function splitCreatorServiceCredentials(config: CreatorServicesConfig): {
@@ -441,6 +443,7 @@ export function presentCreatorServicesConfig(
   redact('video.kling.accessKey', redacted.video.kling.accessKey, () => { redacted.video.kling.accessKey = ''; });
   redact('video.kling.secretKey', redacted.video.kling.secretKey, () => { redacted.video.kling.secretKey = ''; });
   redact('video.veo.apiKey', redacted.video.veo.apiKey, () => { redacted.video.veo.apiKey = ''; });
+  redact('video.aiap.apiKey', redacted.video.aiap.apiKey, () => { redacted.video.aiap.apiKey = ''; });
 
   return { config: redacted, configuredCredentials };
 }
@@ -489,6 +492,7 @@ export function retainCreatorServicesCredentials(
   retainBlank(() => merged.video.kling.accessKey, value => { merged.video.kling.accessKey = value; }, current.video.kling.accessKey);
   retainBlank(() => merged.video.kling.secretKey, value => { merged.video.kling.secretKey = value; }, current.video.kling.secretKey);
   retainBlank(() => merged.video.veo.apiKey, value => { merged.video.veo.apiKey = value; }, current.video.veo.apiKey);
+  retainBlank(() => merged.video.aiap.apiKey, value => { merged.video.aiap.apiKey = value; }, current.video.aiap.apiKey);
   for (const path of clearCredentials) writePath(merged, path, '');
   return merged;
 }

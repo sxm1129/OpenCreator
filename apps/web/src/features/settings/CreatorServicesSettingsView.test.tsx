@@ -736,6 +736,40 @@ describe('CreatorServicesSettingsView', () => {
     expect(screen.queryByText('veo-retired-legacy')).not.toBeInTheDocument();
     expect(screen.getByText('gemini-omni-1.2-flash')).toBeInTheDocument();
   });
+
+  it('allows selecting and saving AIAP MaaS as the video provider in zh-CN and en-US', async () => {
+    const user = userEvent.setup();
+    const service = createService();
+    const { unmount } = render(
+      <LanguageProvider initialPreference="zh-CN">
+        <CreatorServicesSettingsView connected service={service} initialSection="video" />
+      </LanguageProvider>
+    );
+    await waitFor(() => expect(screen.getByRole('combobox', { name: '服务商' })).toBeInTheDocument());
+    await user.click(screen.getByRole('combobox', { name: '服务商' }));
+    await user.click(screen.getByRole('option', { name: 'AIAP MaaS' }));
+    expect(screen.getByRole('combobox', { name: '服务商' })).toHaveTextContent('AIAP MaaS');
+    expect(screen.getByLabelText('默认模型')).toHaveValue('lf/minimax-h3-highspeed');
+    expect(screen.getByLabelText('Base URL')).toHaveValue('https://api.aiapbot.com/v1');
+    await user.click(screen.getByRole('button', { name: '保存配置' }));
+    await waitFor(() => expect(service.saveConfig).toHaveBeenCalledWith(expect.objectContaining({
+      video: expect.objectContaining({
+        provider: 'aiap',
+        aiap: expect.objectContaining({
+          baseUrl: 'https://api.aiapbot.com/v1',
+          model: 'lf/minimax-h3-highspeed'
+        })
+      })
+    })));
+    unmount();
+
+    render(
+      <LanguageProvider initialPreference="en-US">
+        <CreatorServicesSettingsView connected service={service} initialSection="video" />
+      </LanguageProvider>
+    );
+    expect(await screen.findByText(/Configure Seedance, Kling, Veo, or AIAP MaaS video generation/)).toBeInTheDocument();
+  });
 });
 
 function createService(

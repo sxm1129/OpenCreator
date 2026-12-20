@@ -406,6 +406,376 @@ describe('video generation API', () => {
     expect(missingConfig.statusCode).toBe(409);
     expect(missingConfig.json().error.code).toBe('VIDEO_GENERATION_CONFIG_REQUIRED');
   });
+
+  it('runs the AIAP 3-step video flow with preflight quote, Idempotency-Key, and cross-origin redirect stripping', async () => {
+    const config = createDefaultCreatorServicesConfig();
+    config.video.aiap.apiKey = 'aiap-test-key';
+    config.video.aiap.baseUrl = 'https://aiap.example.test/v1';
+    const video = Buffer.from('aiap-generated-video');
+    const seenAuthHeaders: Array<{ url: string; auth: string | null; redirect?: RequestRedirect }> = [];
+    const fetchImpl = vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
+      const value = String(url);
+      const headers = new Headers(init?.headers);
+      seenAuthHeaders.push({ url: value, auth: headers.get('authorization'), redirect: init?.redirect });
+      if (value === 'https://aiap.example.test/v1/video/generations/preflight' && init?.method === 'POST') {
+        return Response.json({
+          request_id: 'preflight-req-1',
+          data: {
+            quote_id: 'quote-123',
+            expires_at: '2026-08-20T00:01:00.000Z',
+            estimated_cost_amount: '1.925',
+            currency: 'CNY'
+          }
+        });
+      }
+      if (value === 'https://aiap.example.test/v1/video/generations' && init?.method === 'POST') {
+        return Response.json({ job_id: 'aiap_job_456', status: 'queued' }, { status: 201 });
+      }
+      if (value === 'https://aiap.example.test/v1/video/jobs/aiap_job_456' && init?.method === 'GET') {
+        return Response.json({ id: 'aiap_job_456', status: 'succeeded' });
+      }
+      if (value === 'https://aiap.example.test/v1/video/jobs/aiap_job_456/result' && init?.method === 'GET') {
+        return new Response(null, {
+          status: 302,
+          headers: { Location: 'https://cdn.example.test/signed/aiap.mp4?sig=ok' }
+        });
+      }
+      if (value === 'https://cdn.example.test/signed/aiap.mp4?sig=ok' && init?.method === 'GET') {
+        return new Response(video, { status: 200, headers: { 'Content-Type': 'video/mp4' } });
+      }
+      return new Response('not found', { status: 404 });
+    });
+    const service = createVideoGenerationService({
+      dataDir,
+      configStore: createConfigStore(config),
+      fetchImpl: fetchImpl as typeof fetch,
+      createId: () => 'aiap_video_result_1',
+      now: () => new Date('2026-08-20T00:00:00.000Z')
+    });
+    await registerVideoGenerationRoutes(server, service);
+
+    const created = await server.inject({
+      method: 'POST',
+      url: '/video-generation/results',
+      payload: {
+        prompt: 'A quiet lantern street at dusk',
+        provider: 'aiap',
+        model: 'lf/minimax-h3-highspeed',
+        size: '1280x720',
+        duration: 5
+      }
+    });
+    expect(created.statusCode).toBe(202);
+    expect(created.json().result).toMatchObject({
+      id: 'aiap_video_result_1',
+      provider: 'aiap',
+      model: 'lf/minimax-h3-highspeed',
+      status: 'queued',
+      duration: 5
+    });
+
+    const preflightBody = JSON.parse(String(fetchImpl.mock.calls[0]?.[1]?.body));
+    const submitHeaders = new Headers(fetchImpl.mock.calls[1]?.[1]?.headers);
+    const submitBody = JSON.parse(String(fetchImpl.mock.calls[1]?.[1]?.body));
+    expect(preflightBody).toEqual({
+      model: 'lf/minimax-h3-highspeed',
+      prompt: 'A quiet lantern street at dusk',
+      resolution: '720p',
+      ratio: '16:9',
+      duration: 5
+    });
+    expect(submitHeaders.get('idempotency-key')).toMatch(/^[0-9a-f-]{36}$/i);
+    expect(submitBody).toEqual({
+      ...preflightBody,
+      quote_id: 'quote-123'
+    });
+
+    const refreshed = await server.inject({
+      method: 'GET',
+      url: '/video-generation/results/aiap_video_result_1'
+    });
+    expect(refreshed.statusCode).toBe(200);
+    expect(refreshed.json().result).toMatchObject({
+      status: 'completed',
+      progress: 100,
+      mime: 'video/mp4',
+      size: video.length
+    });
+    expect((await service.read('aiap_video_result_1')).content).toEqual(video);
+    expect(seenAuthHeaders.every(entry => entry.redirect === 'manual')).toBe(true);
+    expect(seenAuthHeaders.filter(entry => entry.url.startsWith('https://aiap.example.test/')).every(entry => entry.auth === 'Bearer aiap-test-key')).toBe(true);
+    expect(seenAuthHeaders.filter(entry => entry.url.startsWith('https://cdn.example.test/')).every(entry => entry.auth === null)).toBe(true);
+  });
+
+  it('persists AIAP Idempotency-Key before submit so unknown outcomes replay with the same key and inline download failures keep the paid job', async () => {
+    const config = createDefaultCreatorServicesConfig();
+    config.video.aiap.apiKey = 'aiap-test-key';
+    config.video.aiap.baseUrl = 'https://aiap.example.test/v1';
+    const seenKeys: string[] = [];
+    let submitAttempts = 0;
+    const video = Buffer.from('recovered-aiap-video');
+    let downloadAttempts = 0;
+    const fetchImpl = vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
+      const value = String(url);
+      if (value.endsWith('/preflight')) {
+        return Response.json({
+          data: { quote_id: 'quote-replay-1', expires_at: '2026-08-20T00:01:00.000Z', estimated_cost_amount: '1.925', currency: 'CNY' }
+        });
+      }
+      if (value.endsWith('/video/generations') && init?.method === 'POST') {
+        submitAttempts += 1;
+        seenKeys.push(new Headers(init.headers).get('idempotency-key') ?? '');
+        if (submitAttempts === 1) {
+          return new Response('bad gateway', { status: 502 });
+        }
+        return Response.json({ job_id: 'aiap_recovered_1', status: 'succeeded' }, { status: 201 });
+      }
+      if (value.endsWith('/video/jobs/aiap_recovered_1') && init?.method === 'GET') {
+        return Response.json({ id: 'aiap_recovered_1', status: 'succeeded' });
+      }
+      if (value.endsWith('/video/jobs/aiap_recovered_1/result') && init?.method === 'GET') {
+        downloadAttempts += 1;
+        if (downloadAttempts === 1) return new Response('transient error', { status: 503 });
+        return new Response(video, { status: 200, headers: { 'Content-Type': 'video/mp4' } });
+      }
+      return new Response('not found', { status: 404 });
+    });
+    const pendingIds: string[] = [];
+    const service = createVideoGenerationService({
+      dataDir,
+      configStore: createConfigStore(config),
+      fetchImpl: fetchImpl as typeof fetch,
+      createId: () => 'aiap_replay_result_1',
+      now: () => new Date('2026-08-20T00:00:00.000Z')
+    });
+
+    await expect(service.create({
+      prompt: 'Ambiguous submit',
+      provider: 'aiap',
+      size: '1280x720',
+      duration: 5
+    }, { onPending: id => pendingIds.push(id) })).rejects.toMatchObject({ code: 'VIDEO_GENERATION_UPSTREAM_ERROR' });
+    expect(pendingIds).toEqual(['aiap_replay_result_1']);
+    expect((await service.get('aiap_replay_result_1'))).toMatchObject({ status: 'queued', phase: 'reconciling' });
+
+    // Second call replays same Idempotency-Key; inline succeeded fails first download without deleting the job
+    await expect(service.refresh('aiap_replay_result_1')).rejects.toMatchObject({ code: 'VIDEO_GENERATION_UPSTREAM_ERROR' });
+    expect(seenKeys).toHaveLength(2);
+    expect(seenKeys[0]).toMatch(/^[0-9a-f-]{36}$/i);
+    expect(seenKeys[1]).toBe(seenKeys[0]);
+    expect((await service.get('aiap_replay_result_1'))).toMatchObject({ status: 'in_progress', phase: 'downloading' });
+
+    // Third call polls and completes download without issuing another submit POST
+    const completed = await service.refresh('aiap_replay_result_1');
+    expect(completed).toMatchObject({ status: 'completed', size: video.length });
+    expect(submitAttempts).toBe(2);
+    expect((await service.read('aiap_replay_result_1')).content).toEqual(video);
+
+    // Definite quote rejection persists failed status with publicFacts instead of deleting the onPending handle
+    const rejectFetch = vi.fn(async (url: RequestInfo | URL) => {
+      if (String(url).endsWith('/preflight')) {
+        return Response.json({ data: { quote_id: 'q-409', expires_at: '2026-08-20T00:01:00.000Z' } });
+      }
+      return Response.json({ error: { code: 'VIDEO_QUOTE_CHANGED', message: 'Quote changed' } }, { status: 409 });
+    });
+    const rejectService = createVideoGenerationService({
+      dataDir,
+      configStore: createConfigStore(config),
+      fetchImpl: rejectFetch as typeof fetch,
+      createId: () => 'aiap_reject_result_1',
+      now: () => new Date('2026-08-20T00:00:00.000Z')
+    });
+    await expect(rejectService.create({ prompt: 'Rejected', provider: 'aiap', size: '1280x720', duration: 5 }))
+      .rejects.toMatchObject({ code: 'VIDEO_GENERATION_UPSTREAM_ERROR' });
+    await expect(rejectService.get('aiap_reject_result_1'))
+      .resolves.toMatchObject({ status: 'failed', publicFacts: { httpStatus: 409, upstreamCode: 'VIDEO_QUOTE_CHANGED' } });
+
+    // Ambiguous 408 and non-quote 409 (e.g. idempotency conflict) keep reconciling state and idempotencyKey
+    for (const [caseId, status, code] of [
+      ['aiap_ambig_408_1', 408, 'REQUEST_TIMEOUT'],
+      ['aiap_ambig_409_1', 409, 'REQUEST_IN_PROGRESS']
+    ] as const) {
+      const ambigFetch = vi.fn(async (url: RequestInfo | URL) => {
+        if (String(url).endsWith('/preflight')) {
+          return Response.json({ data: { quote_id: `q-${status}`, expires_at: '2026-08-20T00:01:00.000Z' } });
+        }
+        return Response.json({ error: { code, message: 'Still pending' } }, { status });
+      });
+      const ambigService = createVideoGenerationService({
+        dataDir,
+        configStore: createConfigStore(config),
+        fetchImpl: ambigFetch as typeof fetch,
+        createId: () => caseId,
+        now: () => new Date('2026-08-20T00:00:00.000Z')
+      });
+      await expect(ambigService.create({ prompt: 'Ambiguous HTTP', provider: 'aiap', size: '1280x720', duration: 5 }))
+        .rejects.toMatchObject({ code: 'VIDEO_GENERATION_UPSTREAM_ERROR' });
+      await expect(ambigService.get(caseId))
+        .resolves.toMatchObject({ status: 'queued', phase: 'reconciling', publicFacts: { httpStatus: status, upstreamCode: code } });
+    }
+  });
+
+  it.each([
+    ['cross-origin bounce-back strips Authorization permanently', [
+      new Response(null, { status: 302, headers: { Location: 'https://cdn.example.test/hop1' } }),
+      new Response(null, { status: 302, headers: { Location: 'https://aiap.example.test/v1/private-endpoint' } }),
+      new Response(Buffer.from('ok'), { status: 200, headers: { 'Content-Type': 'video/mp4' } })
+    ], true, undefined, undefined],
+    ['HTTPS to HTTP downgrade is rejected', [
+      new Response(null, { status: 302, headers: { Location: 'http://cdn.example.test/insecure.mp4' } })
+    ], false, /insecure redirect/i, 'http://cdn.example.test/insecure.mp4'],
+    ['too many redirects are rejected', [
+      new Response(null, { status: 302, headers: { Location: 'https://cdn.example.test/r1' } }),
+      new Response(null, { status: 302, headers: { Location: 'https://cdn.example.test/r2' } }),
+      new Response(null, { status: 302, headers: { Location: 'https://cdn.example.test/r3' } }),
+      new Response(null, { status: 302, headers: { Location: 'https://cdn.example.test/r4' } })
+    ], false, /Too many video download redirects/i, 'https://cdn.example.test/r4'],
+    ['missing Location header is rejected', [
+      new Response(null, { status: 302 })
+    ], false, /invalid redirect/i, undefined]
+  ] as const)('handles AIAP redirect security case: %s', async (_name, resultResponses, shouldSucceed, expectedMessage, forbiddenUrl) => {
+    const config = createDefaultCreatorServicesConfig();
+    config.video.aiap.apiKey = 'aiap-test-key';
+    config.video.aiap.baseUrl = 'https://aiap.example.test/v1';
+    const queue = [...resultResponses];
+    const authLog: Array<{ url: string; auth: string | null }> = [];
+    const fetchImpl = vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
+      const value = String(url);
+      authLog.push({ url: value, auth: new Headers(init?.headers).get('authorization') });
+      if (value.endsWith('/preflight')) return Response.json({ data: { quote_id: 'q1', expires_at: '2026-08-20T00:01:00.000Z' } });
+      if (value.endsWith('/video/generations')) return Response.json({ job_id: 'aiap_redir_1', status: 'queued' }, { status: 201 });
+      if (value.endsWith('/video/jobs/aiap_redir_1')) return Response.json({ id: 'aiap_redir_1', status: 'succeeded' });
+      return queue.shift() ?? new Response('unexpected', { status: 500 });
+    });
+    const service = createVideoGenerationService({
+      dataDir,
+      configStore: createConfigStore(config),
+      fetchImpl: fetchImpl as typeof fetch,
+      createId: () => `aiap_r_${Math.random().toString(36).slice(2, 10)}`,
+      now: () => new Date('2026-08-20T00:00:00.000Z')
+    });
+    const created = await service.create({ prompt: 'Redirect check', provider: 'aiap', size: '1280x720', duration: 5 });
+    if (shouldSucceed) {
+      const done = await service.refresh(created.id);
+      expect(done.status).toBe('completed');
+      expect(authLog.find(entry => entry.url.endsWith('/private-endpoint'))?.auth).toBeNull();
+    } else {
+      await expect(service.refresh(created.id)).rejects.toMatchObject({
+        code: 'VIDEO_GENERATION_UPSTREAM_ERROR',
+        message: expect.stringMatching(expectedMessage!)
+      });
+      if (forbiddenUrl !== undefined) {
+        expect(authLog.some(entry => entry.url === forbiddenUrl)).toBe(false);
+      }
+    }
+  });
+
+  it('rejects missing/expired AIAP quotes, invalid job IDs, reference images, and merges diagnosis without losing error.code', async () => {
+    const config = createDefaultCreatorServicesConfig();
+    config.video.aiap.apiKey = 'aiap-test-key';
+    config.video.aiap.baseUrl = 'https://aiap.example.test/v1';
+    const fetchImpl = vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
+      const value = String(url);
+      if (value.endsWith('/preflight')) {
+        return Response.json({
+          data: { quote_id: '   ', expires_at: '2026-08-20T00:01:00.000Z' }
+        });
+      }
+      return new Response('unexpected', { status: 500 });
+    });
+    const service = createVideoGenerationService({
+      dataDir,
+      configStore: createConfigStore(config),
+      fetchImpl: fetchImpl as typeof fetch,
+      createId: () => 'aiap_fail_result_1',
+      now: () => new Date('2026-08-20T00:00:00.000Z')
+    });
+
+    await expect(service.create({
+      prompt: 'Test reference image',
+      provider: 'aiap',
+      size: '1280x720',
+      duration: 5,
+      referenceImage: { mime: 'image/png', data: Buffer.from('img').toString('base64') }
+    })).rejects.toMatchObject({ code: 'VALIDATION_FAILED' });
+    expect(fetchImpl).not.toHaveBeenCalled();
+
+    await expect(service.create({
+      prompt: 'Test whitespace quote',
+      provider: 'aiap',
+      size: '1280x720',
+      duration: 5
+    })).rejects.toMatchObject({ code: 'VIDEO_GENERATION_UPSTREAM_ERROR' });
+    expect(fetchImpl.mock.calls.filter(([url]) => String(url).endsWith('/video/generations'))).toHaveLength(0);
+
+    fetchImpl.mockReset();
+    fetchImpl.mockImplementation(async (url: RequestInfo | URL, init?: RequestInit) => {
+      const value = String(url);
+      if (value.endsWith('/preflight')) {
+        return Response.json({
+          data: { quote_id: 'valid-quote', expires_at: '2026-08-20T00:01:00.000Z' }
+        });
+      }
+      if (value.endsWith('/video/generations') && init?.method === 'POST') {
+        return Response.json({ job_id: '../escape', status: 'queued' }, { status: 201 });
+      }
+      return new Response('not found', { status: 404 });
+    });
+    await expect(service.create({
+      prompt: 'Test invalid job id',
+      provider: 'aiap',
+      size: '1280x720',
+      duration: 5
+    })).rejects.toMatchObject({ code: 'VIDEO_GENERATION_UPSTREAM_ERROR' });
+
+    fetchImpl.mockReset();
+    fetchImpl.mockImplementation(async (url: RequestInfo | URL, init?: RequestInit) => {
+      const value = String(url);
+      if (value.endsWith('/preflight')) {
+        return Response.json({
+          data: { quote_id: 'valid-quote', expires_at: '2026-08-20T00:01:00.000Z' }
+        });
+      }
+      if (value.endsWith('/video/generations') && init?.method === 'POST') {
+        return Response.json({ job_id: 'aiap_cancelled_1', status: 'queued' }, { status: 201 });
+      }
+      if (value.endsWith('/video/jobs/aiap_cancelled_1')) {
+        return Response.json({
+          id: 'aiap_cancelled_1',
+          status: 'cancelled',
+          request_id: 'req-diag-9',
+          error: { code: 'QUOTA_EXCEEDED' },
+          diagnosis: 'Scene unsupported. api_key=secret-value'
+        });
+      }
+      return new Response('not found', { status: 404 });
+    });
+
+    const diagService = createVideoGenerationService({
+      dataDir,
+      configStore: createConfigStore(config),
+      fetchImpl: fetchImpl as typeof fetch,
+      createId: () => 'aiap_diag_result_1',
+      now: () => new Date('2026-08-20T00:00:00.000Z')
+    });
+    const created = await diagService.create({
+      prompt: 'Test diagnosis',
+      provider: 'aiap',
+      size: '1280x720',
+      duration: 5
+    });
+    const failed = await diagService.refresh(created.id);
+    expect(failed.status).toBe('failed');
+    expect(failed.publicFacts).toMatchObject({
+      kind: 'provider-failed',
+      provider: 'aiap',
+      upstreamCode: 'QUOTA_EXCEEDED',
+      upstreamMessage: 'Scene unsupported. [redacted]',
+      requestId: 'req-diag-9'
+    });
+    expect(JSON.stringify(failed)).not.toContain('secret-value');
+    expect(fetchImpl.mock.calls.filter(([url]) => String(url).endsWith('/video/generations'))).toHaveLength(1);
+  });
 });
 
 function createConfigStore(config: ReturnType<typeof createDefaultCreatorServicesConfig>): CreatorServicesConfigStore {

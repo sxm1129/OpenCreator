@@ -225,6 +225,7 @@ describe('CreatorServicesConfigStore', () => {
     current.video.kling.accessKey = 'video-kling-access';
     current.video.kling.secretKey = 'video-kling-secret';
     current.video.veo.apiKey = 'video-veo';
+    current.video.aiap.apiKey = 'video-aiap';
 
     const presented = presentCreatorServicesConfig(current);
     expect(presented.configuredCredentials).toEqual(expect.arrayContaining([
@@ -236,7 +237,8 @@ describe('CreatorServicesConfigStore', () => {
       'video.seedance.apiKey',
       'video.kling.accessKey',
       'video.kling.secretKey',
-      'video.veo.apiKey'
+      'video.veo.apiKey',
+      'video.aiap.apiKey'
     ]));
     expect(presented.config.image.openai.apiKey).toBe('');
     expect(presented.config.image.jimeng.apiKey).toBe('');
@@ -247,10 +249,25 @@ describe('CreatorServicesConfigStore', () => {
     expect(presented.config.video.kling.accessKey).toBe('');
     expect(presented.config.video.kling.secretKey).toBe('');
     expect(presented.config.video.veo.apiKey).toBe('');
+    expect(presented.config.video.aiap.apiKey).toBe('');
 
     const retained = retainCreatorServicesCredentials(presented.config, current);
     expect(retained.image).toEqual(current.image);
     expect(retained.video).toEqual(current.video);
+  });
+
+  it('defaults video.aiap when parsing a legacy config without the aiap section', () => {
+    const legacy = createDefaultCreatorServicesConfig();
+    const { aiap: _aiap, ...legacyVideo } = legacy.video;
+    const parsed = parseCreatorServicesConfig({
+      ...legacy,
+      video: legacyVideo
+    });
+    expect(parsed.video.aiap).toEqual({
+      baseUrl: 'https://api.aiapbot.com/v1',
+      apiKey: '',
+      model: 'lf/minimax-h3-highspeed'
+    });
   });
 
   it('redacts and retains the simplified TTS provider credentials', () => {

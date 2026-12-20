@@ -476,6 +476,14 @@ async function checkProviderConfig(
         id: 'video-provider', title: 'Video service configuration incomplete', message: `Configure the Base URL, model, and credentials for ${provider}.`, executionMode: 'remote'
       }, { label: 'Open AI service settings', deepLink: '#/settings?tab=ai-services&section=video' });
       else add('ready', { id: 'video-provider', title: 'Video service', message: `${provider} / ${settings.model} is configured.`, executionMode: 'remote' });
+      if (provider === 'aiap' && inputArtifacts.some(artifact => artifact.kind === 'reference_image')) {
+        add('blocked', {
+          id: 'reference-image-capability',
+          title: 'Reference image capability mismatch',
+          message: 'AIAP MaaS video generation does not yet support reference images.',
+          executionMode: 'remote'
+        }, { label: 'Select a service that supports reference images', deepLink: '#/settings?tab=ai-services&section=video' });
+      }
     }
   }
   if (stage.executor === 'krillinai' && (stage.id === 'subtitle' || stage.id === 'transcription') && job.state.sourceType !== 'subtitle' && !hasImportedSubtitle(job)) {
@@ -579,7 +587,7 @@ function readTtsProvider(job: CreatorJob, config: CreatorServicesConfig): Creato
 }
 function readVideoProvider(job: CreatorJob, config: CreatorServicesConfig): CreatorServicesConfig['video']['provider'] {
   const value = job.state.provider;
-  return value === 'seedance' || value === 'kling' || value === 'veo' ? value : config.video.provider;
+  return value === 'seedance' || value === 'kling' || value === 'veo' || value === 'aiap' ? value : config.video.provider;
 }
 function executionMode(stage: CreatorTemplateStage, job: CreatorJob): CreatorPreflightExecutionMode {
   if (stage.executor === 'image' || stage.executor === 'video' || stage.executor === 'smart-dubbing' || stage.executor === 'stickman-image') return 'remote';
@@ -595,7 +603,7 @@ function executionMode(stage: CreatorTemplateStage, job: CreatorJob): CreatorPre
 
 function providerCredentials(
   settings: { model: string; apiKey?: string; accessKey?: string; secretKey?: string },
-  provider: 'openai' | 'jimeng' | 'kling' | 'gemini' | 'seedance' | 'veo'
+  provider: 'openai' | 'jimeng' | 'kling' | 'gemini' | 'seedance' | 'veo' | 'aiap'
 ): boolean {
   if (provider === 'kling') {
     return (settings.accessKey?.trim().length ?? 0) > 0

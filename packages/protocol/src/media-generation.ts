@@ -75,7 +75,7 @@ export const videoGenerationDurations = [4, 5, 6, 8, 10] as const;
 export type VideoGenerationSize = typeof videoGenerationSizes[number] | `${number}x${number}` | `${string}@${number}:${number}`;
 export type VideoGenerationDuration = number;
 export type VideoGenerationStatus = 'queued' | 'in_progress' | 'completed' | 'failed';
-export type VideoGenerationProvider = 'seedance' | 'kling' | 'veo';
+export type VideoGenerationProvider = 'seedance' | 'kling' | 'veo' | 'aiap';
 
 export const googleOmniVideoSizes = ['1280x720', '720x1280'] as const;
 export const googleOmniVideoDurations = [4, 6, 8] as const;
@@ -91,13 +91,19 @@ export const videoGenerationModelIds = {
     'doubao-seedance-1-0-pro-250528'
   ],
   kling: ['kling-v2-1-master'],
-  veo: ['gemini-omni-1.2-flash']
+  veo: ['gemini-omni-1.2-flash'],
+  aiap: [
+    'lf/minimax-h3-highspeed',
+    'lf/wan3.0-video',
+    'lf/doubao-seedance-2.0'
+  ]
 } as const;
 
 export const defaultVideoGenerationModels = {
   seedance: videoGenerationModelIds.seedance[0],
   kling: videoGenerationModelIds.kling[0],
-  veo: videoGenerationModelIds.veo[0]
+  veo: videoGenerationModelIds.veo[0],
+  aiap: videoGenerationModelIds.aiap[0]
 } satisfies Record<VideoGenerationProvider, string>;
 
 export type VideoGenerationReferenceImage = {

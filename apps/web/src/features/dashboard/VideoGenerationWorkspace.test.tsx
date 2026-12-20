@@ -1605,6 +1605,41 @@ describe('VideoGenerationWorkspace', () => {
     fireEvent.click(screen.getByRole('combobox', { name: '模型' }));
     expect(screen.queryByRole('option', { name: 'Seedance 2.5' })).not.toBeInTheDocument();
   });
+
+  it.each([
+    ['zh-CN', '当前模型不支持参考图', '生成'],
+    ['en-US', 'The selected model does not support reference images', 'Generate']
+  ] as const)('disables reference image upload and rejects saved image references for local AIAP in %s', async (language, expectedError, submitLabel) => {
+    const base = createVideoConfig();
+    const config = {
+      ...base,
+      video: { ...base.video, provider: 'aiap' as const }
+    };
+    const job = creatorJob({
+      state: {
+        prompt: 'A quiet lantern street',
+        provider: 'aiap',
+        model: 'lf/minimax-h3-highspeed',
+        size: '1280x720',
+        duration: 5,
+        referenceImageArtifactId: null,
+        videoReferences: [{ role: 'image', assetId: 'ocasset_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', fileName: 'ref.png' }],
+        currentStep: 0,
+        furthestStep: 0,
+        currentStage: null
+      }
+    });
+    renderWorkspace(job, {
+      language,
+      creatorServicesService: {
+        getConfig: async () => ({ config, configuredCredentials: ['video.aiap.apiKey'] })
+      }
+    });
+
+    await waitFor(() => expect(screen.getByLabelText(language === 'zh-CN' ? '上传视频参考图' : 'Upload video reference image')).toBeDisabled());
+    fireEvent.click(screen.getByRole('button', { name: submitLabel }));
+    await waitFor(() => expect(screen.getAllByText(expectedError).length).toBeGreaterThan(0));
+  });
 });
 
 function openVideoSettings(label = '视频设置') {
@@ -1844,7 +1879,8 @@ function createVideoConfig() {
       provider: 'seedance' as const,
       seedance: { baseUrl: '', apiKey: '', model: 'doubao-seedance-2-5-260628' },
       kling: { baseUrl: '', accessKey: '', secretKey: '', model: 'kling-v2-1-master' },
-      veo: { baseUrl: '', apiKey: '', model: 'veo-3.1-generate-preview' }
+      veo: { baseUrl: '', apiKey: '', model: 'veo-3.1-generate-preview' },
+      aiap: { baseUrl: 'https://api.aiapbot.com/v1', apiKey: '', model: 'lf/minimax-h3-highspeed' }
     }
   };
 }

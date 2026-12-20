@@ -10,6 +10,8 @@ import { createStickmanVideoTemplate } from '../../src/creator/templates/stickma
 import { createCoverTemplate } from '../../src/creator/templates/cover.js';
 import { createSmartDubbingTemplate } from '../../src/creator/templates/smart-dubbing.js';
 import { createVideoTranslationTemplate } from '../../src/creator/templates/video-translation.js';
+import { createVideoGenerationTemplate } from '../../src/creator/templates/video-generation.js';
+import { assertCreatorPresetStageRequirement } from '../../src/creator/presets/requirements.js';
 import { createKrillinCreatorServicesCapabilities } from '../../src/creator/krillin/capabilities.js';
 import { createGatewayCreatorSource } from '../../src/gateway/creator-service-source.js';
 
@@ -600,6 +602,67 @@ describe('creator preflight', () => {
 
     expect(result.blocked.map(item => item.id)).not.toContain('input-artifact:reference_image');
     expect(result.ready.map(item => item.id)).toContain('input-file:reference-image');
+  });
+
+  it('blocks AIAP video preflight when a reference image is attached and allows custom AIAP preset models', async () => {
+    root = await mkdtemp(join(tmpdir(), 'creator-aiap-preflight-'));
+    const refPath = join(root, 'ref.png');
+    await writeFile(refPath, 'png');
+    const config = createDefaultCreatorServicesConfig();
+    config.video.provider = 'aiap';
+    config.video.aiap.apiKey = 'aiap-key';
+    config.video.aiap.model = 'lf/kling-4.5-preview';
+    const template = createVideoGenerationTemplate();
+    const stage = template.stages[0]!;
+    const textOnly = {
+      ...fakeJob('video-generation', { provider: 'aiap', model: 'lf/kling-4.5-preview', prompt: 'Hello' }),
+      presetOrigin: {
+        module: 'video-generation' as const,
+        id: 'preset-1',
+        version: 1,
+        locale: 'zh-CN' as const,
+        title: 'Test',
+        contentHash: 'hash'
+      }
+    };
+    const preflight = createCreatorPreflight({
+      configStore: { read: async () => config },
+      readCapabilities: () => createKrillinCreatorServicesCapabilities('darwin', 'arm64'),
+      resourceRoot: join(root, 'runtime'),
+      jobsRoot: join(root, 'jobs'),
+      executorIds: ['video']
+    });
+    const readyResult = await preflight.check(textOnly, stage);
+    expect(readyResult.canStart).toBe(true);
+    expect(readyResult.ready.map(item => item.id)).toContain('video-provider');
+    expect(() => assertCreatorPresetStageRequirement({ job: textOnly, stageId: 'generate', services: config })).not.toThrow();
+    const missingKeyConfig = structuredClone(config);
+    missingKeyConfig.video.aiap.apiKey = '';
+    expect(() => assertCreatorPresetStageRequirement({ job: textOnly, stageId: 'generate', services: missingKeyConfig })).toThrow();
+
+    const withRef = fakeJob('video-generation', {
+      provider: 'aiap',
+      model: 'lf/kling-4.5-preview',
+      prompt: 'Hello',
+      referenceImageArtifactId: 'ref-1'
+    });
+    withRef.artifacts.push({
+      id: 'ref-1',
+      jobId: withRef.id,
+      kind: 'reference_image',
+      status: 'completed',
+      version: 1,
+      path: refPath,
+      scopeKey: null,
+      inputFingerprint: null,
+      sha256: null,
+      sourceArtifactIds: [],
+      metadata: {},
+      createdAt: new Date(0).toISOString()
+    });
+    const blockedResult = await preflight.check(withRef, stage);
+    expect(blockedResult.canStart).toBe(false);
+    expect(blockedResult.blocked.map(item => item.id)).toContain('reference-image-capability');
   });
 });
 
