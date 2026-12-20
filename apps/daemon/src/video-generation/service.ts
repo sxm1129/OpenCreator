@@ -320,55 +320,95 @@ export function createVideoGenerationService(input: {
       if (!reader) {
         throw new VideoGenerationError('VIDEO_GENERATION_UPSTREAM_ERROR', 'The generated video result is empty', 502);
       }
+      const storageError = () => new VideoGenerationError(
+        'VIDEO_GENERATION_STORAGE_FAILED',
+        'The generated video could not be stored',
+        500
+      );
       const targetPath = videoPath(stored.result.id);
       const tempPath = `${targetPath}.${randomBytes(6).toString('hex')}.part`;
-      await mkdir(resultDir(stored.result.id), { recursive: true, mode: 0o700 });
-      const writer = createWriteStream(tempPath, { flags: 'wx', mode: 0o600 });
+      try {
+        await mkdir(resultDir(stored.result.id), { recursive: true, mode: 0o700 });
+      } catch {
+        await reader.cancel().catch(() => undefined);
+        reader.releaseLock();
+        throw storageError();
+      }
+      let writer: ReturnType<typeof createWriteStream>;
+      try {
+        writer = createWriteStream(tempPath, { flags: 'wx', mode: 0o600 });
+      } catch {
+        await reader.cancel().catch(() => undefined);
+        reader.releaseLock();
+        throw storageError();
+      }
       let writeError: unknown;
       writer.on('error', err => { writeError = err; });
       let size = 0;
       let renamed = false;
+      let streamDone = false;
       try {
         try {
           for (;;) {
-            if (writeError !== undefined) throw writeError;
+            if (writeError !== undefined) throw storageError();
             const chunk = await reader.read();
-            if (chunk.done) break;
+            if (writeError !== undefined) throw storageError();
+            if (chunk.done) {
+              streamDone = true;
+              break;
+            }
             size += chunk.value.byteLength;
             if (size > MAX_VIDEO_BYTES) {
-              await reader.cancel().catch(() => undefined);
               throw new VideoGenerationError('VIDEO_GENERATION_UPSTREAM_ERROR', 'The video result is too large', 502);
             }
-            if (!writer.write(chunk.value)) {
-              await once(writer, 'drain', { signal: operation.signal });
+            try {
+              const ok = writer.write(chunk.value);
+              if (writeError !== undefined) throw storageError();
+              if (!ok) {
+                await once(writer, 'drain', { signal: operation.signal });
+              }
+            } catch (err) {
+              if (err instanceof VideoGenerationError) throw err;
+              if (operation.signal.aborted && writeError === undefined) throw err;
+              throw storageError();
             }
+            if (writeError !== undefined) throw storageError();
           }
         } finally {
+          if (!streamDone) await reader.cancel().catch(() => undefined);
           reader.releaseLock();
         }
-        await new Promise<void>((resolveEnd, rejectEnd) => {
-          if (writeError !== undefined) {
-            rejectEnd(writeError);
-            return;
-          }
-          writer.end((err?: Error | null) => {
-            if (err) rejectEnd(err);
-            else resolveEnd();
+        try {
+          await new Promise<void>((resolveEnd, rejectEnd) => {
+            if (writeError !== undefined) {
+              rejectEnd(writeError);
+              return;
+            }
+            writer.end((err?: Error | null) => {
+              if (err) rejectEnd(err);
+              else resolveEnd();
+            });
           });
-        });
+        } catch {
+          throw storageError();
+        }
         if (size === 0 || size > MAX_VIDEO_BYTES) {
           throw new VideoGenerationError('VIDEO_GENERATION_UPSTREAM_ERROR', 'The video provider returned an invalid video file', 502);
         }
-        await rename(tempPath, targetPath);
-        renamed = true;
+        try {
+          await rename(tempPath, targetPath);
+          renamed = true;
+        } catch {
+          throw storageError();
+        }
         const result = completedVideoResult(stored.result, size, now().toISOString());
         await writeStored({ ...stored, result });
         return { ...stored, result };
       } catch (error) {
         writer.destroy();
+        if (!writer.closed) await once(writer, 'close').catch(() => undefined);
         if (renamed) await rm(targetPath, { force: true }).catch(() => undefined);
         else await rm(tempPath, { force: true }).catch(() => undefined);
-        if (error instanceof VideoGenerationError) throw error;
         throw error;
       }
     } catch (error) {

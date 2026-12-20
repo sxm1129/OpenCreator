@@ -1,6 +1,6 @@
 import { createDefaultCreatorServicesConfig } from '@opencreator/protocol';
 import Fastify, { type FastifyInstance } from 'fastify';
-import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -834,6 +834,101 @@ describe('video generation API', () => {
       .rejects.toMatchObject({ code: 'VIDEO_GENERATION_UPSTREAM_ERROR' });
     expect(await readdir(join(dataDir, 'video-generation', 'aiap_stream_fail_1'))).toEqual(['result.json']);
     expect(await streamService.get('aiap_stream_fail_1')).toMatchObject({ status: 'in_progress', phase: 'downloading' });
+  });
+
+  it('classifies local AIAP storage failures as 500 storage errors, cancels upstream reads, and rejects empty streams', async () => {
+    const config = createDefaultCreatorServicesConfig();
+    config.video.aiap.apiKey = 'aiap-test-key';
+    config.video.aiap.baseUrl = 'https://aiap.example.test/v1';
+
+    // Empty stream (0 bytes)
+    const emptyFetch = vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
+      const value = String(url);
+      if (value.endsWith('/preflight')) return Response.json({ data: { quote_id: 'q-empty', expires_at: '2026-08-20T00:01:00.000Z' } });
+      if (value.endsWith('/video/generations') && init?.method === 'POST') return Response.json({ job_id: 'aiap_empty_1', status: 'succeeded' }, { status: 201 });
+      return new Response(new ReadableStream({ start(c) { c.close(); } }), { status: 200, headers: { 'Content-Type': 'video/mp4' } });
+    });
+    const emptyService = createVideoGenerationService({
+      dataDir,
+      configStore: createConfigStore(config),
+      fetchImpl: emptyFetch as typeof fetch,
+      createId: () => 'aiap_empty_res_1',
+      now: () => new Date('2026-08-20T00:00:00.000Z')
+    });
+    await expect(emptyService.create({ prompt: 'Empty', provider: 'aiap', size: '1280x720', duration: 5 }))
+      .rejects.toMatchObject({ code: 'VIDEO_GENERATION_UPSTREAM_ERROR', statusCode: 502 });
+    expect(await readdir(join(dataDir, 'video-generation', 'aiap_empty_res_1'))).toEqual(['result.json']);
+
+    // Real rename failure (video.mp4 pre-created as directory) -> 500 VIDEO_GENERATION_STORAGE_FAILED + .part cleaned up
+    const renameDir = join(dataDir, 'video-generation', 'aiap_rename_fail_1');
+    await mkdir(join(renameDir, 'video.mp4'), { recursive: true });
+    const renameFetch = vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
+      const value = String(url);
+      if (value.endsWith('/preflight')) return Response.json({ data: { quote_id: 'q-ren', expires_at: '2026-08-20T00:01:00.000Z' } });
+      if (value.endsWith('/video/generations') && init?.method === 'POST') return Response.json({ job_id: 'aiap_ren_1', status: 'succeeded' }, { status: 201 });
+      return new Response(Buffer.from('valid-bytes'), { status: 200, headers: { 'Content-Type': 'video/mp4' } });
+    });
+    const renameService = createVideoGenerationService({
+      dataDir,
+      configStore: createConfigStore(config),
+      fetchImpl: renameFetch as typeof fetch,
+      createId: () => 'aiap_rename_fail_1',
+      now: () => new Date('2026-08-20T00:00:00.000Z')
+    });
+    await expect(renameService.create({ prompt: 'Rename fail', provider: 'aiap', size: '1280x720', duration: 5 }))
+      .rejects.toMatchObject({ code: 'VIDEO_GENERATION_STORAGE_FAILED', statusCode: 500 });
+    expect((await readdir(renameDir)).sort()).toEqual(['result.json', 'video.mp4']);
+
+    // Real async write error firing during reader.read() (read-only dir -> EACCES on async open) cancels upstream reader
+    const cancelled = vi.fn();
+    const roDir = join(dataDir, 'video-generation', 'aiap_ro_fail_1');
+    await mkdir(roDir, { recursive: true });
+    await writeFile(join(roDir, 'result.json'), JSON.stringify({
+      upstreamId: 'aiap_ro_job_1',
+      result: {
+        id: 'aiap_ro_fail_1',
+        prompt: 'RO test',
+        provider: 'aiap',
+        model: 'lf/minimax-h3-highspeed',
+        videoSize: '1280x720',
+        duration: 5,
+        status: 'in_progress',
+        progress: 90,
+        createdAt: '2026-08-20T00:00:00.000Z',
+        updatedAt: '2026-08-20T00:00:00.000Z'
+      }
+    }));
+    const roFetch = vi.fn(async (url: RequestInfo | URL) => {
+      if (String(url).endsWith('/video/jobs/aiap_ro_job_1')) {
+        return Response.json({ id: 'aiap_ro_job_1', status: 'succeeded' });
+      }
+      await chmod(roDir, 0o500);
+      let pulls = 0;
+      return new Response(new ReadableStream({
+        async pull(controller) {
+          pulls += 1;
+          await new Promise(resolve => setTimeout(resolve, 40));
+          controller.enqueue(Buffer.from('chunk-after-open-error'));
+          if (pulls >= 3) controller.close();
+        },
+        cancel() {
+          cancelled();
+        }
+      }), { status: 200, headers: { 'Content-Type': 'video/mp4' } });
+    });
+    const roService = createVideoGenerationService({
+      dataDir,
+      configStore: createConfigStore(config),
+      fetchImpl: roFetch as typeof fetch,
+      now: () => new Date('2026-08-20T00:00:00.000Z')
+    });
+    try {
+      await expect(roService.refresh('aiap_ro_fail_1'))
+        .rejects.toMatchObject({ code: 'VIDEO_GENERATION_STORAGE_FAILED', statusCode: 500 });
+      expect(cancelled).toHaveBeenCalledTimes(1);
+    } finally {
+      await chmod(roDir, 0o700);
+    }
   });
 });
 
