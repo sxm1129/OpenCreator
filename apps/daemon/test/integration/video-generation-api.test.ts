@@ -1,5 +1,6 @@
 import { createDefaultCreatorServicesConfig } from '@opencreator/protocol';
 import Fastify, { type FastifyInstance } from 'fastify';
+import { EventEmitter } from 'node:events';
 import { chmod, mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -878,56 +879,218 @@ describe('video generation API', () => {
     await expect(renameService.create({ prompt: 'Rename fail', provider: 'aiap', size: '1280x720', duration: 5 }))
       .rejects.toMatchObject({ code: 'VIDEO_GENERATION_STORAGE_FAILED', statusCode: 500 });
     expect((await readdir(renameDir)).sort()).toEqual(['result.json', 'video.mp4']);
+  });
 
-    // Real async write error firing during reader.read() (read-only dir -> EACCES on async open) cancels upstream reader
-    const cancelled = vi.fn();
-    const roDir = join(dataDir, 'video-generation', 'aiap_ro_fail_1');
-    await mkdir(roDir, { recursive: true });
-    await writeFile(join(roDir, 'result.json'), JSON.stringify({
-      upstreamId: 'aiap_ro_job_1',
-      result: {
-        id: 'aiap_ro_fail_1',
-        prompt: 'RO test',
-        provider: 'aiap',
-        model: 'lf/minimax-h3-highspeed',
-        videoSize: '1280x720',
-        duration: 5,
-        status: 'in_progress',
-        progress: 90,
-        createdAt: '2026-08-20T00:00:00.000Z',
-        updatedAt: '2026-08-20T00:00:00.000Z'
-      }
-    }));
-    const roFetch = vi.fn(async (url: RequestInfo | URL) => {
-      if (String(url).endsWith('/video/jobs/aiap_ro_job_1')) {
-        return Response.json({ id: 'aiap_ro_job_1', status: 'succeeded' });
-      }
-      await chmod(roDir, 0o500);
-      let pulls = 0;
-      return new Response(new ReadableStream({
-        async pull(controller) {
-          pulls += 1;
-          await new Promise(resolve => setTimeout(resolve, 40));
-          controller.enqueue(Buffer.from('chunk-after-open-error'));
-          if (pulls >= 3) controller.close();
-        },
-        cancel() {
-          cancelled();
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+    'cancels upstream reads when an async open error fires on a read-only directory',
+    async () => {
+      const config = createDefaultCreatorServicesConfig();
+      config.video.aiap.apiKey = 'aiap-test-key';
+      config.video.aiap.baseUrl = 'https://aiap.example.test/v1';
+
+      // Real async write error firing during reader.read() (read-only dir -> EACCES on async open) cancels upstream reader
+      const cancelled = vi.fn();
+      const roDir = join(dataDir, 'video-generation', 'aiap_ro_fail_1');
+      await mkdir(roDir, { recursive: true });
+      await writeFile(join(roDir, 'result.json'), JSON.stringify({
+        upstreamId: 'aiap_ro_job_1',
+        result: {
+          id: 'aiap_ro_fail_1',
+          prompt: 'RO test',
+          provider: 'aiap',
+          model: 'lf/minimax-h3-highspeed',
+          videoSize: '1280x720',
+          duration: 5,
+          status: 'in_progress',
+          progress: 90,
+          createdAt: '2026-08-20T00:00:00.000Z',
+          updatedAt: '2026-08-20T00:00:00.000Z'
         }
-      }), { status: 200, headers: { 'Content-Type': 'video/mp4' } });
-    });
-    const roService = createVideoGenerationService({
-      dataDir,
-      configStore: createConfigStore(config),
-      fetchImpl: roFetch as typeof fetch,
-      now: () => new Date('2026-08-20T00:00:00.000Z')
-    });
+      }));
+      const roFetch = vi.fn(async (url: RequestInfo | URL) => {
+        if (String(url).endsWith('/video/jobs/aiap_ro_job_1')) {
+          return Response.json({ id: 'aiap_ro_job_1', status: 'succeeded' });
+        }
+        await chmod(roDir, 0o500);
+        let isCancelled = false;
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        let finishWait: (() => void) | undefined;
+        const deadline = Date.now() + 2_000;
+        return new Response(new ReadableStream({
+          async pull(controller) {
+            if (isCancelled) return;
+            if (Date.now() >= deadline) {
+              controller.close();
+              return;
+            }
+            await new Promise<void>(resolve => {
+              finishWait = resolve;
+              timer = setTimeout(resolve, 40);
+            });
+            timer = undefined;
+            finishWait = undefined;
+            if (isCancelled) return;
+            controller.enqueue(Buffer.from('chunk-after-open-error'));
+          },
+          cancel() {
+            isCancelled = true;
+            cancelled();
+            if (timer !== undefined) {
+              clearTimeout(timer);
+              timer = undefined;
+            }
+            finishWait?.();
+            finishWait = undefined;
+          }
+        }), { status: 200, headers: { 'Content-Type': 'video/mp4' } });
+      });
+      const roService = createVideoGenerationService({
+        dataDir,
+        configStore: createConfigStore(config),
+        fetchImpl: roFetch as typeof fetch,
+        now: () => new Date('2026-08-20T00:00:00.000Z')
+      });
+      try {
+        await expect(roService.refresh('aiap_ro_fail_1'))
+          .rejects.toMatchObject({ code: 'VIDEO_GENERATION_STORAGE_FAILED', statusCode: 500 });
+        expect(cancelled).toHaveBeenCalledTimes(1);
+      } finally {
+        await chmod(roDir, 0o700);
+      }
+    }
+  );
+
+  it('waits for close past late destroy errors and keeps sync write throws as 500 during abort', async () => {
+    const config = createDefaultCreatorServicesConfig();
+    config.video.aiap.apiKey = 'aiap-test-key';
+    config.video.aiap.baseUrl = 'https://aiap.example.test/v1';
+
+    const seedJob = async (id: string, upstreamId: string) => {
+      const dir = join(dataDir, 'video-generation', id);
+      await mkdir(dir, { recursive: true });
+      await writeFile(join(dir, 'result.json'), JSON.stringify({
+        upstreamId,
+        result: {
+          id,
+          prompt: 'Stream edge test',
+          provider: 'aiap',
+          model: 'lf/minimax-h3-highspeed',
+          videoSize: '1280x720',
+          duration: 5,
+          status: 'in_progress',
+          progress: 90,
+          createdAt: '2026-08-20T00:00:00.000Z',
+          updatedAt: '2026-08-20T00:00:00.000Z'
+        }
+      }));
+    };
+
+    const rmOrder: string[] = [];
+    let closeFired = false;
+    let closeTimer: ReturnType<typeof setTimeout> | undefined;
+    let mode: 'late-error' | 'sync-write-abort' | 'drain-abort' = 'late-error';
+    const abortController = new AbortController();
+    const drainAbortController = new AbortController();
+
+    const makeWriter = () => {
+      const emitter = new EventEmitter() as EventEmitter & {
+        closed: boolean;
+        write: (chunk: unknown) => boolean;
+        end: (cb?: (err?: Error | null) => void) => void;
+        destroy: () => void;
+      };
+      emitter.closed = false;
+      emitter.write = () => {
+        if (mode === 'sync-write-abort') {
+          abortController.abort();
+          throw new Error('sync write failure');
+        }
+        if (mode === 'drain-abort') {
+          process.nextTick(() => drainAbortController.abort());
+          return false;
+        }
+        return true;
+      };
+      emitter.end = cb => {
+        cb?.(new Error('disk full'));
+      };
+      emitter.destroy = () => {
+        if (mode === 'late-error') {
+          process.nextTick(() => emitter.emit('error', new Error('late destroy error')));
+          closeTimer = setTimeout(() => {
+            closeTimer = undefined;
+            closeFired = true;
+            emitter.closed = true;
+            emitter.emit('close');
+          }, 30);
+          return;
+        }
+        process.nextTick(() => {
+          emitter.closed = true;
+          emitter.emit('close');
+        });
+      };
+      return emitter;
+    };
+
     try {
-      await expect(roService.refresh('aiap_ro_fail_1'))
+      vi.resetModules();
+      vi.doMock('node:fs', async importOriginal => {
+        const actual = await importOriginal<typeof import('node:fs')>();
+        return { ...actual, createWriteStream: () => makeWriter() };
+      });
+      vi.doMock('node:fs/promises', async importOriginal => {
+        const actual = await importOriginal<typeof import('node:fs/promises')>();
+        return {
+          ...actual,
+          rm: async (target: Parameters<typeof actual.rm>[0], options?: Parameters<typeof actual.rm>[1]) => {
+            if (mode === 'late-error' && String(target).endsWith('.part')) {
+              rmOrder.push(closeFired ? 'rm-after-close' : 'rm-before-close');
+            }
+            return actual.rm(target, options);
+          }
+        };
+      });
+      const { createVideoGenerationService: createMockedService } = await import('../../src/video-generation/service.js');
+
+      await seedJob('aiap_late_err_1', 'aiap_late_job_1');
+      await seedJob('aiap_sync_err_1', 'aiap_sync_job_1');
+      await seedJob('aiap_drain_ab_1', 'aiap_drain_job_1');
+
+      const fetchImpl = vi.fn(async (url: RequestInfo | URL) => {
+        const value = String(url);
+        if (!value.endsWith('/result')) {
+          return Response.json({ id: value.split('/').pop(), status: 'succeeded' });
+        }
+        return new Response(Buffer.from('stream-bytes'), { status: 200, headers: { 'Content-Type': 'video/mp4' } });
+      });
+      const mockedService = createMockedService({
+        dataDir,
+        configStore: createConfigStore(config),
+        fetchImpl: fetchImpl as typeof fetch,
+        now: () => new Date('2026-08-20T00:00:00.000Z')
+      });
+
+      mode = 'late-error';
+      await expect.soft(mockedService.refresh('aiap_late_err_1'))
         .rejects.toMatchObject({ code: 'VIDEO_GENERATION_STORAGE_FAILED', statusCode: 500 });
-      expect(cancelled).toHaveBeenCalledTimes(1);
+      expect.soft(rmOrder).toEqual(['rm-after-close']);
+
+      mode = 'sync-write-abort';
+      await expect.soft(mockedService.refresh('aiap_sync_err_1', { signal: abortController.signal }))
+        .rejects.toMatchObject({ code: 'VIDEO_GENERATION_STORAGE_FAILED', statusCode: 500 });
+
+      mode = 'drain-abort';
+      await expect.soft(mockedService.refresh('aiap_drain_ab_1', { signal: drainAbortController.signal }))
+        .rejects.toMatchObject({ code: 'VIDEO_GENERATION_UPSTREAM_ERROR', statusCode: 502 });
     } finally {
-      await chmod(roDir, 0o700);
+      if (closeTimer !== undefined) {
+        clearTimeout(closeTimer);
+        closeTimer = undefined;
+      }
+      vi.doUnmock('node:fs');
+      vi.doUnmock('node:fs/promises');
+      vi.resetModules();
     }
   });
 });

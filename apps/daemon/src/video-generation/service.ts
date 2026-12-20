@@ -361,16 +361,20 @@ export function createVideoGenerationService(input: {
             if (size > MAX_VIDEO_BYTES) {
               throw new VideoGenerationError('VIDEO_GENERATION_UPSTREAM_ERROR', 'The video result is too large', 502);
             }
+            let ok: boolean;
             try {
-              const ok = writer.write(chunk.value);
-              if (writeError !== undefined) throw storageError();
-              if (!ok) {
-                await once(writer, 'drain', { signal: operation.signal });
-              }
-            } catch (err) {
-              if (err instanceof VideoGenerationError) throw err;
-              if (operation.signal.aborted && writeError === undefined) throw err;
+              ok = writer.write(chunk.value);
+            } catch {
               throw storageError();
+            }
+            if (writeError !== undefined) throw storageError();
+            if (!ok) {
+              try {
+                await once(writer, 'drain', { signal: operation.signal });
+              } catch (err) {
+                if (operation.signal.aborted && writeError === undefined) throw err;
+                throw storageError();
+              }
             }
             if (writeError !== undefined) throw storageError();
           }
@@ -406,7 +410,11 @@ export function createVideoGenerationService(input: {
         return { ...stored, result };
       } catch (error) {
         writer.destroy();
-        if (!writer.closed) await once(writer, 'close').catch(() => undefined);
+        if (!writer.closed) {
+          await new Promise<void>(resolveClose => {
+            writer.once('close', () => resolveClose());
+          });
+        }
         if (renamed) await rm(targetPath, { force: true }).catch(() => undefined);
         else await rm(tempPath, { force: true }).catch(() => undefined);
         throw error;
