@@ -41,6 +41,7 @@ const MAX_OMNI_VIDEO_BYTES = 40 * 1024 * 1024;
 const MAX_OMNI_JSON_BYTES = 64 * 1024 * 1024;
 const REQUEST_TIMEOUT_MS = 180_000;
 const DOWNLOAD_TIMEOUT_MS = 10 * 60_000;
+const DRAIN_TIMEOUT_MS = 30_000;
 const SAFE_RESULT_ID = /^[A-Za-z0-9_-]{12,64}$/;
 const DEFAULT_AIAP_VIDEO_BASE_URL = 'https://api.aiapbot.com/v1';
 const MAX_AIAP_REDIRECTS = 3;
@@ -369,11 +370,17 @@ export function createVideoGenerationService(input: {
             }
             if (writeError !== undefined) throw storageError();
             if (!ok) {
+              const drainController = new AbortController();
+              const drainTimer = setTimeout(() => drainController.abort(), DRAIN_TIMEOUT_MS);
               try {
-                await once(writer, 'drain', { signal: operation.signal });
+                await once(writer, 'drain', {
+                  signal: AbortSignal.any([operation.signal, drainController.signal])
+                });
               } catch (err) {
                 if (operation.signal.aborted && writeError === undefined) throw err;
                 throw storageError();
+              } finally {
+                clearTimeout(drainTimer);
               }
             }
             if (writeError !== undefined) throw storageError();

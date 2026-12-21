@@ -960,37 +960,37 @@ describe('video generation API', () => {
     }
   );
 
-  it('waits for close past late destroy errors and keeps sync write throws as 500 during abort', async () => {
+  async function runWithMockedWriter(options: {
+    id: string;
+    upstreamId: string;
+    signal?: AbortSignal;
+    onWrite?: () => boolean;
+    onEnd?: (cb?: (err?: Error | null) => void) => void;
+    onDestroy?: (emitter: EventEmitter & { closed: boolean }) => void;
+    onRmPart?: () => void;
+    run?: (refreshPromise: Promise<unknown>) => Promise<void>;
+  }) {
     const config = createDefaultCreatorServicesConfig();
     config.video.aiap.apiKey = 'aiap-test-key';
     config.video.aiap.baseUrl = 'https://aiap.example.test/v1';
 
-    const seedJob = async (id: string, upstreamId: string) => {
-      const dir = join(dataDir, 'video-generation', id);
-      await mkdir(dir, { recursive: true });
-      await writeFile(join(dir, 'result.json'), JSON.stringify({
-        upstreamId,
-        result: {
-          id,
-          prompt: 'Stream edge test',
-          provider: 'aiap',
-          model: 'lf/minimax-h3-highspeed',
-          videoSize: '1280x720',
-          duration: 5,
-          status: 'in_progress',
-          progress: 90,
-          createdAt: '2026-08-20T00:00:00.000Z',
-          updatedAt: '2026-08-20T00:00:00.000Z'
-        }
-      }));
-    };
-
-    const rmOrder: string[] = [];
-    let closeFired = false;
-    let closeTimer: ReturnType<typeof setTimeout> | undefined;
-    let mode: 'late-error' | 'sync-write-abort' | 'drain-abort' = 'late-error';
-    const abortController = new AbortController();
-    const drainAbortController = new AbortController();
+    const dir = join(dataDir, 'video-generation', options.id);
+    await mkdir(dir, { recursive: true });
+    await writeFile(join(dir, 'result.json'), JSON.stringify({
+      upstreamId: options.upstreamId,
+      result: {
+        id: options.id,
+        prompt: 'Stream edge test',
+        provider: 'aiap',
+        model: 'lf/minimax-h3-highspeed',
+        videoSize: '1280x720',
+        duration: 5,
+        status: 'in_progress',
+        progress: 90,
+        createdAt: '2026-08-20T00:00:00.000Z',
+        updatedAt: '2026-08-20T00:00:00.000Z'
+      }
+    }));
 
     const makeWriter = () => {
       const emitter = new EventEmitter() as EventEmitter & {
@@ -1000,29 +1000,14 @@ describe('video generation API', () => {
         destroy: () => void;
       };
       emitter.closed = false;
-      emitter.write = () => {
-        if (mode === 'sync-write-abort') {
-          abortController.abort();
-          throw new Error('sync write failure');
-        }
-        if (mode === 'drain-abort') {
-          process.nextTick(() => drainAbortController.abort());
-          return false;
-        }
-        return true;
-      };
+      emitter.write = () => options.onWrite ? options.onWrite() : true;
       emitter.end = cb => {
-        cb?.(new Error('disk full'));
+        if (options.onEnd) options.onEnd(cb);
+        else cb?.(new Error('disk full'));
       };
       emitter.destroy = () => {
-        if (mode === 'late-error') {
-          process.nextTick(() => emitter.emit('error', new Error('late destroy error')));
-          closeTimer = setTimeout(() => {
-            closeTimer = undefined;
-            closeFired = true;
-            emitter.closed = true;
-            emitter.emit('close');
-          }, 30);
+        if (options.onDestroy) {
+          options.onDestroy(emitter);
           return;
         }
         process.nextTick(() => {
@@ -1043,20 +1028,13 @@ describe('video generation API', () => {
         const actual = await importOriginal<typeof import('node:fs/promises')>();
         return {
           ...actual,
-          rm: async (target: Parameters<typeof actual.rm>[0], options?: Parameters<typeof actual.rm>[1]) => {
-            if (mode === 'late-error' && String(target).endsWith('.part')) {
-              rmOrder.push(closeFired ? 'rm-after-close' : 'rm-before-close');
-            }
-            return actual.rm(target, options);
+          rm: async (target: Parameters<typeof actual.rm>[0], rmOptions?: Parameters<typeof actual.rm>[1]) => {
+            if (options.onRmPart && String(target).endsWith('.part')) options.onRmPart();
+            return actual.rm(target, rmOptions);
           }
         };
       });
       const { createVideoGenerationService: createMockedService } = await import('../../src/video-generation/service.js');
-
-      await seedJob('aiap_late_err_1', 'aiap_late_job_1');
-      await seedJob('aiap_sync_err_1', 'aiap_sync_job_1');
-      await seedJob('aiap_drain_ab_1', 'aiap_drain_job_1');
-
       const fetchImpl = vi.fn(async (url: RequestInfo | URL) => {
         const value = String(url);
         if (!value.endsWith('/result')) {
@@ -1070,27 +1048,127 @@ describe('video generation API', () => {
         fetchImpl: fetchImpl as typeof fetch,
         now: () => new Date('2026-08-20T00:00:00.000Z')
       });
-
-      mode = 'late-error';
-      await expect.soft(mockedService.refresh('aiap_late_err_1'))
-        .rejects.toMatchObject({ code: 'VIDEO_GENERATION_STORAGE_FAILED', statusCode: 500 });
-      expect.soft(rmOrder).toEqual(['rm-after-close']);
-
-      mode = 'sync-write-abort';
-      await expect.soft(mockedService.refresh('aiap_sync_err_1', { signal: abortController.signal }))
-        .rejects.toMatchObject({ code: 'VIDEO_GENERATION_STORAGE_FAILED', statusCode: 500 });
-
-      mode = 'drain-abort';
-      await expect.soft(mockedService.refresh('aiap_drain_ab_1', { signal: drainAbortController.signal }))
-        .rejects.toMatchObject({ code: 'VIDEO_GENERATION_UPSTREAM_ERROR', statusCode: 502 });
-    } finally {
-      if (closeTimer !== undefined) {
-        clearTimeout(closeTimer);
-        closeTimer = undefined;
+      const refreshPromise = mockedService.refresh(options.id, options.signal ? { signal: options.signal } : undefined);
+      if (options.run) {
+        await options.run(refreshPromise);
+        return;
       }
+      await refreshPromise;
+    } finally {
       vi.doUnmock('node:fs');
       vi.doUnmock('node:fs/promises');
       vi.resetModules();
+    }
+  }
+
+  it('waits for close past late destroy errors before removing the temp file', async () => {
+    const rmOrder: string[] = [];
+    let closeFired = false;
+    let closeTimer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      await runWithMockedWriter({
+        id: 'aiap_late_err_1',
+        upstreamId: 'aiap_late_job_1',
+        onRmPart: () => rmOrder.push(closeFired ? 'rm-after-close' : 'rm-before-close'),
+        onDestroy: emitter => {
+          process.nextTick(() => emitter.emit('error', new Error('late destroy error')));
+          closeTimer = setTimeout(() => {
+            closeTimer = undefined;
+            closeFired = true;
+            emitter.closed = true;
+            emitter.emit('close');
+          }, 30);
+        },
+        run: async refreshPromise => {
+          await expect(refreshPromise)
+            .rejects.toMatchObject({ code: 'VIDEO_GENERATION_STORAGE_FAILED', statusCode: 500 });
+        }
+      });
+      expect(rmOrder).toEqual(['rm-after-close']);
+    } finally {
+      if (closeTimer !== undefined) clearTimeout(closeTimer);
+    }
+  });
+
+  it('keeps sync write throws as 500 during abort', async () => {
+    const abortController = new AbortController();
+    await runWithMockedWriter({
+      id: 'aiap_sync_err_1',
+      upstreamId: 'aiap_sync_job_1',
+      signal: abortController.signal,
+      onWrite: () => {
+        abortController.abort();
+        throw new Error('sync write failure');
+      },
+      run: async refreshPromise => {
+        await expect(refreshPromise)
+          .rejects.toMatchObject({ code: 'VIDEO_GENERATION_STORAGE_FAILED', statusCode: 500 });
+      }
+    });
+  });
+
+  it('classifies caller abort during drain wait as 502', async () => {
+    const drainAbortController = new AbortController();
+    await runWithMockedWriter({
+      id: 'aiap_drain_ab_1',
+      upstreamId: 'aiap_drain_job_1',
+      signal: drainAbortController.signal,
+      onWrite: () => {
+        process.nextTick(() => drainAbortController.abort());
+        return false;
+      },
+      run: async refreshPromise => {
+        await expect(refreshPromise)
+          .rejects.toMatchObject({ code: 'VIDEO_GENERATION_UPSTREAM_ERROR', statusCode: 502 });
+      }
+    });
+  });
+
+  it('classifies local drain timeout as 500 storage failure', async () => {
+    const realSetTimeout = globalThis.setTimeout;
+    const realClearTimeout = globalThis.clearTimeout;
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const guardController = new AbortController();
+    let resolveWriteEntered!: () => void;
+    const writeEntered = new Promise<void>(resolve => { resolveWriteEntered = resolve; });
+    let guardTimer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      await runWithMockedWriter({
+        id: 'aiap_drain_to_1',
+        upstreamId: 'aiap_drain_to_job_1',
+        signal: guardController.signal,
+        onWrite: () => {
+          resolveWriteEntered();
+          return false;
+        },
+        run: async refreshPromise => {
+          const outcome = refreshPromise.then(
+            () => ({ status: 'resolved' as const }),
+            (error: unknown) => ({ status: 'rejected' as const, error })
+          );
+          try {
+            await writeEntered;
+            await new Promise<void>(resolve => process.nextTick(resolve));
+            await vi.advanceTimersByTimeAsync(30_000);
+            const settled = await Promise.race([
+              outcome,
+              new Promise<{ status: 'pending' }>(resolve => {
+                guardTimer = realSetTimeout(() => resolve({ status: 'pending' }), 250);
+              })
+            ]);
+            expect(settled).toMatchObject({
+              status: 'rejected',
+              error: { code: 'VIDEO_GENERATION_STORAGE_FAILED', statusCode: 500 }
+            });
+          } finally {
+            if (guardTimer !== undefined) realClearTimeout(guardTimer);
+            guardController.abort();
+            await outcome;
+          }
+        }
+      });
+    } finally {
+      vi.useRealTimers();
     }
   });
 });
