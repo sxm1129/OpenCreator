@@ -102,7 +102,7 @@ export const swedishInlineCopy: Readonly<Record<string, string>> = {
   'Match reference image': 'Följ referensbildens format',
   'Seedance matches the reference image aspect ratio': 'Seedance följer referensbildens bildformat',
   'Determined from the reference image': 'Bestäms utifrån referensbilden',
-  'Unavailable': 'Inte tillgängligt',
+  'Unavailable': 'Inte tillgänglig',
   'Generate': 'Generera',
   'Generating': 'Genererar',
   'Regenerate': 'Generera igen',
@@ -329,5 +329,9 @@ export const swedishInlineCopy: Readonly<Record<string, string>> = {
   'The current environment or service does not support this operation': 'Den aktuella miljön eller tjänsten stöder inte den här åtgärden',
   'The local storage operation failed': 'Åtgärden på den lokala lagringen misslyckades',
   'The service returned a server error': 'Tjänsten returnerade ett serverfel',
-  'A more specific cause is not available': 'Ingen mer specifik orsak är tillgänglig'
+  'A more specific cause is not available': 'Ingen mer specifik orsak är tillgänglig',
+  'The selected model does not support reference images': 'Den valda modellen stöder inte referensbilder',
+  'Local runtime is not connected; cannot send task.': 'Den lokala körtiden är inte ansluten; kan inte skicka uppgiften.',
+  'Loading local runtime': 'Läser in den lokala körtiden',
+  'Local runtime is ready': 'Den lokala körtiden är redo'
 };

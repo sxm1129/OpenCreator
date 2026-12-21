@@ -1607,9 +1607,11 @@ describe('VideoGenerationWorkspace', () => {
   });
 
   it.each([
-    ['zh-CN', '当前模型不支持参考图', '生成'],
-    ['en-US', 'The selected model does not support reference images', 'Generate']
-  ] as const)('disables reference image upload and rejects saved image references for local AIAP in %s', async (language, expectedError, submitLabel) => {
+    ['zh-CN', '当前模型不支持参考图', '生成', '上传视频参考图', '不支持', '选填', '支持 JPG、PNG、WebP'],
+    ['en-US', 'The selected model does not support reference images', 'Generate', 'Upload video reference image', 'Unavailable', 'Optional', 'JPG, PNG, or WebP'],
+    ['sv-SE', 'Den valda modellen stöder inte referensbilder', 'Generera', 'Ladda upp referensbild för video', 'Inte tillgänglig', 'Valfritt', 'JPG, PNG eller WebP'],
+    ['zh-TW', '所選模型不支援參考圖', '產生', '上傳影片參考圖片', '無法使用', '選填', 'JPG、PNG 或 WebP']
+  ] as const)('disables reference image upload and rejects saved image references for local AIAP in %s', async (language, expectedError, submitLabel, uploadLabel, unavailableLabel, optionalLabel, formatHint) => {
     const base = createVideoConfig();
     const config = {
       ...base,
@@ -1636,15 +1638,16 @@ describe('VideoGenerationWorkspace', () => {
       }
     });
 
-    await waitFor(() => expect(screen.getByLabelText(language === 'zh-CN' ? '上传视频参考图' : 'Upload video reference image')).toBeDisabled());
-    const referenceCopy = screen.getByLabelText(language === 'zh-CN' ? '上传视频参考图' : 'Upload video reference image').closest('label');
+    await waitFor(() => expect(screen.getByLabelText(uploadLabel)).toBeDisabled());
+    const referenceCopy = screen.getByLabelText(uploadLabel).closest('label');
     expect(referenceCopy?.parentElement).toHaveAttribute('data-supported', 'false');
     expect(referenceCopy).toHaveTextContent(expectedError);
-    expect(referenceCopy).toHaveTextContent(language === 'zh-CN' ? '不支持' : 'Unavailable');
-    expect(referenceCopy).not.toHaveTextContent(language === 'zh-CN' ? '选填' : 'Optional');
-    expect(referenceCopy).not.toHaveTextContent(language === 'zh-CN' ? '支持 JPG、PNG、WebP' : 'JPG, PNG, or WebP');
+    expect(referenceCopy).toHaveTextContent(unavailableLabel);
+    expect(referenceCopy).not.toHaveTextContent(optionalLabel);
+    expect(referenceCopy).not.toHaveTextContent(formatHint);
+    const beforeSubmitMatches = screen.getAllByText(expectedError).length;
     fireEvent.click(screen.getByRole('button', { name: submitLabel }));
-    await waitFor(() => expect(screen.getAllByText(expectedError).length).toBeGreaterThan(0));
+    await waitFor(() => expect(screen.getAllByText(expectedError).length).toBeGreaterThan(beforeSubmitMatches));
   });
 
   it('treats a local video provider with a blank baseUrl as not ready', async () => {
@@ -1702,7 +1705,7 @@ function renderWorkspace(
     openArtifact?: (jobId: string, artifactId: string) => Promise<Response>;
     uploadReferenceImage?: (jobId: string, input: { file: File; expectedRevision: number }) => Promise<unknown>;
     creatorServicesService?: { getConfig(): Promise<CreatorServicesConfigResponse> };
-    language?: 'zh-CN' | 'en-US' | 'sv-SE';
+    language?: 'zh-CN' | 'en-US' | 'sv-SE' | 'zh-TW';
     children?: ReactNode;
     gatewayState?: GatewayAccountState | null;
     gatewayAccountService?: unknown;

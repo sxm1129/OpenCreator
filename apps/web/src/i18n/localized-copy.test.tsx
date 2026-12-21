@@ -2,6 +2,8 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { LanguageProvider } from './LanguageProvider.js';
 import { createLocalizedCopy } from './localized-copy.js';
+import { swedishInlineCopy } from './swedish-inline-copy.js';
+import { additionalLanguageCatalogs } from './translated-copy.js';
 import { useLocalizedCopy } from './useLocalizedCopy.js';
 import { LanguageSwitchControls } from '../test/LanguageSwitchControls.js';
 
@@ -32,5 +34,26 @@ describe('inline multilingual copy', () => {
     fireEvent.click(screen.getByRole('button', { name: 'ja-JP' }));
     expect(screen.getByText(createLocalizedCopy('ja-JP')('', 'Download source video and preview'))).toBeVisible();
     expect(document.documentElement.lang).toBe('ja-JP');
+  });
+
+  it('localizes runtime status and unsupported-reference copy in sv-SE and zh-TW and aligns Unavailable', () => {
+    const sv = createLocalizedCopy('sv-SE');
+    const zhTw = createLocalizedCopy('zh-TW');
+    const samples = [
+      ['当前模型不支持参考图', 'The selected model does not support reference images', 'Den valda modellen stöder inte referensbilder', '所選模型不支援參考圖'],
+      ['本地运行内核尚未连接，无法发送任务。', 'Local runtime is not connected; cannot send task.', 'Den lokala körtiden är inte ansluten; kan inte skicka uppgiften.', '本機 Runtime 尚未連線，無法傳送任務。'],
+      ['正在加载本地运行内核', 'Loading local runtime', 'Läser in den lokala körtiden', '正在載入本機 Runtime'],
+      ['本地运行内核正常', 'Local runtime is ready', 'Den lokala körtiden är redo', '本機 Runtime 正常']
+    ] as const;
+
+    for (const [zh, en, expectedSv, expectedZhTw] of samples) {
+      expect(sv(zh, en)).toBe(expectedSv);
+      expect(zhTw(zh, en)).toBe(expectedZhTw);
+    }
+    expect(swedishInlineCopy['Unavailable']).toBe(additionalLanguageCatalogs['sv-SE']!['Unavailable']);
+    expect(sv('不可用', 'Unavailable')).toBe('Inte tillgänglig');
+    expect(zhTw('不可用', 'Unavailable')).toBe('無法使用');
+    expect(sv('忽略', 'toString')).toBe('toString');
+    expect(zhTw('忽略', 'toString')).toBe('忽略');
   });
 });

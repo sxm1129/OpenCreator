@@ -153,7 +153,7 @@
   transition: border-color 140ms ease, background-color 140ms ease;
 }
 
-.video-generation-reference:hover,
+.video-generation-reference:not([data-supported="false"]):hover,
 .video-generation-reference:focus-within {
   border-color: var(--accent);
   background: color-mix(in srgb, var(--accent) 5%, var(--surface));
@@ -236,6 +236,7 @@
   color: var(--subtle);
   font-size: 10px;
   line-height: 1.35;
+  overflow-wrap: anywhere;
 }
 
 .video-generation-reference-copy > small,
