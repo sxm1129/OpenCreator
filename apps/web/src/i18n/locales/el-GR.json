@@ -3402,5 +3402,20 @@
   "This model does not support these settings. Adjust them and try again.": "Αυτό το μοντέλο δεν υποστηρίζει αυτές τις ρυθμίσεις. Προσαρμόστε τις και δοκιμάστε ξανά.",
   "Too many requests. Try again later.": "Πάρα πολλά αιτήματα. Δοκιμάστε ξανά αργότερα.",
   "The official service could not confirm the generation result. Try again.": "Η επίσημη υπηρεσία δεν μπόρεσε να επιβεβαιώσει το αποτέλεσμα δημιουργίας. Δοκιμάστε ξανά.",
-  "The official service could not confirm the generation result. Try again (Request ID: {{0}}).": "Η επίσημη υπηρεσία δεν μπόρεσε να επιβεβαιώσει το αποτέλεσμα δημιουργίας. Δοκιμάστε ξανά (Αναγνωριστικό αιτήματος: {{0}})."
+  "The official service could not confirm the generation result. Try again (Request ID: {{0}}).": "Η επίσημη υπηρεσία δεν μπόρεσε να επιβεβαιώσει το αποτέλεσμα δημιουργίας. Δοκιμάστε ξανά (Αναγνωριστικό αιτήματος: {{0}}).",
+  "Audio Transcription": "Μεταγραφή ήχου",
+  "Cover Generator": "Δημιουργία εξωφύλλων",
+  "Creation navigation": "Πλοήγηση δημιουργίας",
+  "Image to Image": "Εικόνα σε εικόνα",
+  "Image to Video": "Εικόνα σε βίντεο",
+  "Loading local runtime": "Φόρτωση τοπικού περιβάλλοντος εκτέλεσης",
+  "Local runtime is not connected; cannot send task.": "Το τοπικό περιβάλλον εκτέλεσης δεν είναι συνδεδεμένο. Δεν είναι δυνατή η αποστολή της εργασίας.",
+  "Local runtime is ready": "Το τοπικό περιβάλλον εκτέλεσης είναι έτοιμο",
+  "Text": "Κείμενο",
+  "Text to Image": "Κείμενο σε εικόνα",
+  "Text to Video": "Κείμενο σε βίντεο",
+  "The selected model does not support reference images": "Το επιλεγμένο μοντέλο δεν υποστηρίζει εικόνες αναφοράς",
+  "Video Transcription": "Μεταγραφή βίντεο",
+  "Voiceover": "Αφήγηση",
+  "Configure Seedance, Kling, Veo, or AIAP MaaS video generation and the default model for new tasks.": "Διαμορφώστε τη δημιουργία βίντεο Seedance, Kling, Veo ή AIAP MaaS και το προεπιλεγμένο μοντέλο για νέες εργασίες."
 }

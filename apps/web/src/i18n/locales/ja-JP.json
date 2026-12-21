@@ -3402,5 +3402,20 @@
   "This model does not support these settings. Adjust them and try again.": "このモデルはこれらの設定に対応していません。設定を変更して再試行してください。",
   "Too many requests. Try again later.": "リクエストが多すぎます。後でもう一度お試しください。",
   "The official service could not confirm the generation result. Try again.": "公式サービスで生成結果を確認できませんでした。もう一度お試しください。",
-  "The official service could not confirm the generation result. Try again (Request ID: {{0}}).": "公式サービスで生成結果を確認できませんでした。もう一度お試しください（リクエストID: {{0}}）。"
+  "The official service could not confirm the generation result. Try again (Request ID: {{0}}).": "公式サービスで生成結果を確認できませんでした。もう一度お試しください（リクエストID: {{0}}）。",
+  "Audio Transcription": "音声文字起こし",
+  "Cover Generator": "カバー生成",
+  "Creation navigation": "作成ナビゲーション",
+  "Image to Image": "画像から画像",
+  "Image to Video": "画像から動画",
+  "Loading local runtime": "ローカルランタイムを読み込み中",
+  "Local runtime is not connected; cannot send task.": "ローカルランタイムが接続されていないため、タスクを送信できません。",
+  "Local runtime is ready": "ローカルランタイムの準備ができました",
+  "Text": "テキスト",
+  "Text to Image": "テキストから画像",
+  "Text to Video": "テキストから動画",
+  "The selected model does not support reference images": "選択したモデルは参照画像をサポートしていません",
+  "Video Transcription": "動画文字起こし",
+  "Voiceover": "ナレーション",
+  "Configure Seedance, Kling, Veo, or AIAP MaaS video generation and the default model for new tasks.": "Seedance、Kling、Veo、または AIAP MaaS による動画生成と、新しいタスクのデフォルトモデルを設定します。"
 }

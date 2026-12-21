@@ -3402,5 +3402,20 @@
   "This model does not support these settings. Adjust them and try again.": "Model ini tidak mendukung pengaturan ini. Sesuaikan pengaturan lalu coba lagi.",
   "Too many requests. Try again later.": "Terlalu banyak permintaan. Coba lagi nanti.",
   "The official service could not confirm the generation result. Try again.": "Layanan resmi tidak dapat mengonfirmasi hasil pembuatan. Coba lagi.",
-  "The official service could not confirm the generation result. Try again (Request ID: {{0}}).": "Layanan resmi tidak dapat mengonfirmasi hasil pembuatan. Coba lagi (ID permintaan: {{0}})."
+  "The official service could not confirm the generation result. Try again (Request ID: {{0}}).": "Layanan resmi tidak dapat mengonfirmasi hasil pembuatan. Coba lagi (ID permintaan: {{0}}).",
+  "Audio Transcription": "Transkripsi Audio",
+  "Cover Generator": "Pembuat Sampul",
+  "Creation navigation": "Navigasi pembuatan",
+  "Image to Image": "Gambar ke Gambar",
+  "Image to Video": "Gambar ke Video",
+  "Loading local runtime": "Memuat runtime lokal",
+  "Local runtime is not connected; cannot send task.": "Runtime lokal tidak terhubung; tidak dapat mengirim tugas.",
+  "Local runtime is ready": "Runtime lokal siap",
+  "Text": "Teks",
+  "Text to Image": "Teks ke Gambar",
+  "Text to Video": "Teks ke Video",
+  "The selected model does not support reference images": "Model yang dipilih tidak mendukung gambar referensi",
+  "Video Transcription": "Transkripsi Video",
+  "Voiceover": "Sulih suara",
+  "Configure Seedance, Kling, Veo, or AIAP MaaS video generation and the default model for new tasks.": "Konfigurasikan pembuatan video Seedance, Kling, Veo, atau AIAP MaaS serta model default untuk tugas baru."
 }

@@ -3402,5 +3402,20 @@
   "This model does not support these settings. Adjust them and try again.": "Hindi sinusuportahan ng modelong ito ang mga setting na ito. Ayusin ang mga ito at subukan muli.",
   "Too many requests. Try again later.": "Masyadong maraming kahilingan. Subukan muli mamaya.",
   "The official service could not confirm the generation result. Try again.": "Hindi nakumpirma ng opisyal na serbisyo ang resulta ng pagbuo. Subukan muli.",
-  "The official service could not confirm the generation result. Try again (Request ID: {{0}}).": "Hindi nakumpirma ng opisyal na serbisyo ang resulta ng pagbuo. Subukan muli (ID ng kahilingan: {{0}})."
+  "The official service could not confirm the generation result. Try again (Request ID: {{0}}).": "Hindi nakumpirma ng opisyal na serbisyo ang resulta ng pagbuo. Subukan muli (ID ng kahilingan: {{0}}).",
+  "Audio Transcription": "Transkripsyon ng Audio",
+  "Cover Generator": "Generator ng Cover",
+  "Creation navigation": "Nabigasyon ng paglikha",
+  "Image to Image": "Larawan sa Larawan",
+  "Image to Video": "Larawan sa Video",
+  "Loading local runtime": "Nilo-load ang lokal na runtime",
+  "Local runtime is not connected; cannot send task.": "Hindi nakakonekta ang lokal na runtime; hindi maipadala ang gawain.",
+  "Local runtime is ready": "Handa na ang lokal na runtime",
+  "Text": "Teksto",
+  "Text to Image": "Teksto sa Larawan",
+  "Text to Video": "Teksto sa Video",
+  "The selected model does not support reference images": "Hindi sinusuportahan ng napiling modelo ang mga larawang sanggunian",
+  "Video Transcription": "Transkripsyon ng Video",
+  "Voiceover": "Voiceover",
+  "Configure Seedance, Kling, Veo, or AIAP MaaS video generation and the default model for new tasks.": "I-configure ang Seedance, Kling, Veo, o AIAP MaaS na pagbuo ng video at ang default na modelo para sa mga bagong gawain."
 }

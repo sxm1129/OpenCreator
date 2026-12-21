@@ -3402,5 +3402,20 @@
   "This model does not support these settings. Adjust them and try again.": "โมเดลนี้ไม่รองรับการตั้งค่าเหล่านี้ โปรดปรับเปลี่ยนแล้วลองอีกครั้ง",
   "Too many requests. Try again later.": "มีคำขอมากเกินไป โปรดลองอีกครั้งในภายหลัง",
   "The official service could not confirm the generation result. Try again.": "บริการอย่างเป็นทางการไม่สามารถยืนยันผลลัพธ์การสร้างได้ โปรดลองอีกครั้ง",
-  "The official service could not confirm the generation result. Try again (Request ID: {{0}}).": "บริการอย่างเป็นทางการไม่สามารถยืนยันผลลัพธ์การสร้างได้ โปรดลองอีกครั้ง (รหัสคำขอ: {{0}})"
+  "The official service could not confirm the generation result. Try again (Request ID: {{0}}).": "บริการอย่างเป็นทางการไม่สามารถยืนยันผลลัพธ์การสร้างได้ โปรดลองอีกครั้ง (รหัสคำขอ: {{0}})",
+  "Audio Transcription": "การถอดเสียง",
+  "Cover Generator": "เครื่องมือสร้างปก",
+  "Creation navigation": "การนำทางการสร้าง",
+  "Image to Image": "ภาพเป็นภาพ",
+  "Image to Video": "ภาพเป็นวิดีโอ",
+  "Loading local runtime": "กำลังโหลดรันไทม์ภายในเครื่อง",
+  "Local runtime is not connected; cannot send task.": "รันไทม์ภายในเครื่องไม่ได้เชื่อมต่อ ไม่สามารถส่งงานได้",
+  "Local runtime is ready": "รันไทม์ภายในเครื่องพร้อมใช้งาน",
+  "Text": "ข้อความ",
+  "Text to Image": "ข้อความเป็นภาพ",
+  "Text to Video": "ข้อความเป็นวิดีโอ",
+  "The selected model does not support reference images": "โมเดลที่เลือกไม่รองรับภาพอ้างอิง",
+  "Video Transcription": "การถอดเสียงวิดีโอ",
+  "Voiceover": "เสียงพากย์",
+  "Configure Seedance, Kling, Veo, or AIAP MaaS video generation and the default model for new tasks.": "กำหนดค่าการสร้างวิดีโอ Seedance, Kling, Veo หรือ AIAP MaaS และโมเดลเริ่มต้นสำหรับงานใหม่"
 }

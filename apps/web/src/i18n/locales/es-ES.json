@@ -3402,5 +3402,20 @@
   "This model does not support these settings. Adjust them and try again.": "Este modelo no admite estos ajustes. Cámbialos e inténtalo de nuevo.",
   "Too many requests. Try again later.": "Demasiadas solicitudes. Inténtalo de nuevo más tarde.",
   "The official service could not confirm the generation result. Try again.": "El servicio oficial no pudo confirmar el resultado de la generación. Inténtalo de nuevo.",
-  "The official service could not confirm the generation result. Try again (Request ID: {{0}}).": "El servicio oficial no pudo confirmar el resultado de la generación. Inténtalo de nuevo (ID de solicitud: {{0}})."
+  "The official service could not confirm the generation result. Try again (Request ID: {{0}}).": "El servicio oficial no pudo confirmar el resultado de la generación. Inténtalo de nuevo (ID de solicitud: {{0}}).",
+  "Audio Transcription": "Transcripción de audio",
+  "Cover Generator": "Generador de portadas",
+  "Creation navigation": "Navegación de creación",
+  "Image to Image": "Imagen a imagen",
+  "Image to Video": "Imagen a video",
+  "Loading local runtime": "Cargando entorno de ejecución local",
+  "Local runtime is not connected; cannot send task.": "El entorno de ejecución local no está conectado; no se puede enviar la tarea.",
+  "Local runtime is ready": "El entorno de ejecución local está listo",
+  "Text": "Texto",
+  "Text to Image": "Texto a imagen",
+  "Text to Video": "Texto a video",
+  "The selected model does not support reference images": "El modelo seleccionado no admite imágenes de referencia",
+  "Video Transcription": "Transcripción de video",
+  "Voiceover": "Voz en off",
+  "Configure Seedance, Kling, Veo, or AIAP MaaS video generation and the default model for new tasks.": "Configure la generación de video Seedance, Kling, Veo o AIAP MaaS y el modelo predeterminado para nuevas tareas."
 }

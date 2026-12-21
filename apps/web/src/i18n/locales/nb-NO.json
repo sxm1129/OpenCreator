@@ -3402,5 +3402,20 @@
   "This model does not support these settings. Adjust them and try again.": "Denne modellen støtter ikke disse innstillingene. Juster dem og prøv igjen.",
   "Too many requests. Try again later.": "For mange forespørsler. Prøv igjen senere.",
   "The official service could not confirm the generation result. Try again.": "Den offisielle tjenesten kunne ikke bekrefte genereringsresultatet. Prøv igjen.",
-  "The official service could not confirm the generation result. Try again (Request ID: {{0}}).": "Den offisielle tjenesten kunne ikke bekrefte genereringsresultatet. Prøv igjen (Forespørsels-ID: {{0}})."
+  "The official service could not confirm the generation result. Try again (Request ID: {{0}}).": "Den offisielle tjenesten kunne ikke bekrefte genereringsresultatet. Prøv igjen (Forespørsels-ID: {{0}}).",
+  "Audio Transcription": "Lydtranskripsjon",
+  "Cover Generator": "Omslagsgenerator",
+  "Creation navigation": "Opprettelsesnavigasjon",
+  "Image to Image": "Bilde til bilde",
+  "Image to Video": "Bilde til video",
+  "Loading local runtime": "Laster inn lokal kjøretid",
+  "Local runtime is not connected; cannot send task.": "Lokal kjøretid er ikke tilkoblet; kan ikke sende oppgaven.",
+  "Local runtime is ready": "Lokal kjøretid er klar",
+  "Text": "Tekst",
+  "Text to Image": "Tekst til bilde",
+  "Text to Video": "Tekst til video",
+  "The selected model does not support reference images": "Den valgte modellen støtter ikke referansebilder",
+  "Video Transcription": "Videotranskripsjon",
+  "Voiceover": "Voiceover",
+  "Configure Seedance, Kling, Veo, or AIAP MaaS video generation and the default model for new tasks.": "Konfigurer Seedance, Kling, Veo eller AIAP MaaS videogenerering og standardmodellen for nye oppgaver."
 }

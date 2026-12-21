@@ -3402,5 +3402,20 @@
   "This model does not support these settings. Adjust them and try again.": "ఈ మోడల్ ఈ సెట్టింగ్‌లకు మద్దతు ఇవ్వదు. వాటిని మార్చి మళ్లీ ప్రయత్నించండి.",
   "Too many requests. Try again later.": "చాలా ఎక్కువ అభ్యర్థనలు వచ్చాయి. తర్వాత మళ్లీ ప్రయత్నించండి.",
   "The official service could not confirm the generation result. Try again.": "అధికారిక సేవ జనరేషన్ ఫలితాన్ని నిర్ధారించలేకపోయింది. మళ్లీ ప్రయత్నించండి.",
-  "The official service could not confirm the generation result. Try again (Request ID: {{0}}).": "అధికారిక సేవ జనరేషన్ ఫలితాన్ని నిర్ధారించలేకపోయింది. మళ్లీ ప్రయత్నించండి (అభ్యర్థన ID: {{0}})."
+  "The official service could not confirm the generation result. Try again (Request ID: {{0}}).": "అధికారిక సేవ జనరేషన్ ఫలితాన్ని నిర్ధారించలేకపోయింది. మళ్లీ ప్రయత్నించండి (అభ్యర్థన ID: {{0}}).",
+  "Audio Transcription": "ఆడియో ట్రాన్స్‌క్రిప్షన్",
+  "Cover Generator": "కవర్ జనరేటర్",
+  "Creation navigation": "సృష్టి నావిగేషన్",
+  "Image to Image": "చిత్రం నుండి చిత్రం",
+  "Image to Video": "చిత్రం నుండి వీడియో",
+  "Loading local runtime": "లోకల్ రన్‌టైమ్ లోడ్ అవుతోంది",
+  "Local runtime is not connected; cannot send task.": "లోకల్ రన్‌టైమ్ కనెక్ట్ చేయబడలేదు; పనిని పంపడం సాధ్యపడదు.",
+  "Local runtime is ready": "లోకల్ రన్‌టైమ్ సిద్ధంగా ఉంది",
+  "Text": "టెక్స్ట్",
+  "Text to Image": "టెక్స్ట్ నుండి చిత్రం",
+  "Text to Video": "టెక్స్ట్ నుండి వీడియో",
+  "The selected model does not support reference images": "ఎంచుకున్న మోడల్ సూచన చిత్రాలకు మద్దతు ఇవ్వదు",
+  "Video Transcription": "వీడియో ట్రాన్స్‌క్రిప్షన్",
+  "Voiceover": "వాయిస్‌ఓవర్",
+  "Configure Seedance, Kling, Veo, or AIAP MaaS video generation and the default model for new tasks.": "Seedance, Kling, Veo, లేదా AIAP MaaS వీడియో జనరేషన్ మరియు కొత్త టాస్క్‌ల కోసం డిఫాల్ట్ మోడల్‌ను కాన్ఫిగర్ చేయండి."
 }

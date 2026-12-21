@@ -3402,5 +3402,20 @@
   "This model does not support these settings. Adjust them and try again.": "Ovaj model ne podržava ove postavke. Prilagodite ih i pokušajte ponovno.",
   "Too many requests. Try again later.": "Previše zahtjeva. Pokušajte ponovno kasnije.",
   "The official service could not confirm the generation result. Try again.": "Službena usluga nije mogla potvrditi rezultat generiranja. Pokušajte ponovno.",
-  "The official service could not confirm the generation result. Try again (Request ID: {{0}}).": "Službena usluga nije mogla potvrditi rezultat generiranja. Pokušajte ponovno (ID zahtjeva: {{0}})."
+  "The official service could not confirm the generation result. Try again (Request ID: {{0}}).": "Službena usluga nije mogla potvrditi rezultat generiranja. Pokušajte ponovno (ID zahtjeva: {{0}}).",
+  "Audio Transcription": "Transkripcija zvuka",
+  "Cover Generator": "Generator naslovnica",
+  "Creation navigation": "Navigacija za stvaranje",
+  "Image to Image": "Slika u sliku",
+  "Image to Video": "Slika u video",
+  "Loading local runtime": "Učitavanje lokalnog okruženja",
+  "Local runtime is not connected; cannot send task.": "Lokalno okruženje nije povezano; zadatak se ne može poslati.",
+  "Local runtime is ready": "Lokalno okruženje je spremno",
+  "Text": "Tekst",
+  "Text to Image": "Tekst u sliku",
+  "Text to Video": "Tekst u video",
+  "The selected model does not support reference images": "Odabrani model ne podržava referentne slike",
+  "Video Transcription": "Transkripcija videa",
+  "Voiceover": "Naracija",
+  "Configure Seedance, Kling, Veo, or AIAP MaaS video generation and the default model for new tasks.": "Konfigurirajte Seedance, Kling, Veo ili AIAP MaaS generiranje videa i zadani model za nove zadatke."
 }

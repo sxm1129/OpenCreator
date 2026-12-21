@@ -3402,5 +3402,20 @@
   "This model does not support these settings. Adjust them and try again.": "આ મોડેલ આ સેટિંગ્સને સપોર્ટ કરતું નથી. તેમને બદલીને ફરી પ્રયાસ કરો.",
   "Too many requests. Try again later.": "ઘણી બધી વિનંતીઓ છે. પછીથી ફરી પ્રયાસ કરો.",
   "The official service could not confirm the generation result. Try again.": "સત્તાવાર સેવા જનરેશનના પરિણામની પુષ્ટિ કરી શકી નથી. ફરી પ્રયાસ કરો.",
-  "The official service could not confirm the generation result. Try again (Request ID: {{0}}).": "સત્તાવાર સેવા જનરેશનના પરિણામની પુષ્ટિ કરી શકી નથી. ફરી પ્રયાસ કરો (વિનંતી ID: {{0}})."
+  "The official service could not confirm the generation result. Try again (Request ID: {{0}}).": "સત્તાવાર સેવા જનરેશનના પરિણામની પુષ્ટિ કરી શકી નથી. ફરી પ્રયાસ કરો (વિનંતી ID: {{0}}).",
+  "Audio Transcription": "ઑડિયો ટ્રાન્સક્રિપ્શન",
+  "Cover Generator": "કવર જનરેટર",
+  "Creation navigation": "સર્જન નેવિગેશન",
+  "Image to Image": "છબીથી છબી",
+  "Image to Video": "છબીથી વિડિયો",
+  "Loading local runtime": "લોકલ રનટાઇમ લોડ થઈ રહ્યું છે",
+  "Local runtime is not connected; cannot send task.": "લોકલ રનટાઇમ કનેક્ટ થયેલ નથી; કાર્ય મોકલી શકાતું નથી.",
+  "Local runtime is ready": "લોકલ રનટાઇમ તૈયાર છે",
+  "Text": "ટેક્સ્ટ",
+  "Text to Image": "ટેક્સ્ટથી છબી",
+  "Text to Video": "ટેક્સ્ટથી વિડિયો",
+  "The selected model does not support reference images": "પસંદ કરેલ મોડલ સંદર્ભ છબીઓને સમર્થન આપતું નથી",
+  "Video Transcription": "વિડિયો ટ્રાન્સક્રિપ્શન",
+  "Voiceover": "વૉઇસઓવર",
+  "Configure Seedance, Kling, Veo, or AIAP MaaS video generation and the default model for new tasks.": "Seedance, Kling, Veo, અથવા AIAP MaaS વિડિયો જનરેશન અને નવા કાર્યો માટે ડિફોલ્ટ મોડલને ગોઠવો."
 }

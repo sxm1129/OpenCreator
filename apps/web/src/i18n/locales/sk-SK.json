@@ -3402,5 +3402,20 @@
   "This model does not support these settings. Adjust them and try again.": "Tento model tieto nastavenia nepodporuje. Upravte ich a skúste to znova.",
   "Too many requests. Try again later.": "Príliš veľa požiadaviek. Skúste to znova neskôr.",
   "The official service could not confirm the generation result. Try again.": "Oficiálna služba nemohla potvrdiť výsledok generovania. Skúste to znova.",
-  "The official service could not confirm the generation result. Try again (Request ID: {{0}}).": "Oficiálna služba nemohla potvrdiť výsledok generovania. Skúste to znova (ID požiadavky: {{0}})."
+  "The official service could not confirm the generation result. Try again (Request ID: {{0}}).": "Oficiálna služba nemohla potvrdiť výsledok generovania. Skúste to znova (ID požiadavky: {{0}}).",
+  "Audio Transcription": "Prepis zvuku",
+  "Cover Generator": "Generátor obalov",
+  "Creation navigation": "Navigácia tvorby",
+  "Image to Image": "Obrázok na obrázok",
+  "Image to Video": "Obrázok na video",
+  "Loading local runtime": "Načítava sa lokálne prostredie",
+  "Local runtime is not connected; cannot send task.": "Lokálne prostredie nie je pripojené; úlohu nemožno odoslať.",
+  "Local runtime is ready": "Lokálne prostredie je pripravené",
+  "Text": "Text",
+  "Text to Image": "Text na obrázok",
+  "Text to Video": "Text na video",
+  "The selected model does not support reference images": "Vybraný model nepodporuje referenčné obrázky",
+  "Video Transcription": "Prepis videa",
+  "Voiceover": "Komentár",
+  "Configure Seedance, Kling, Veo, or AIAP MaaS video generation and the default model for new tasks.": "Nakonfigurujte generovanie videa Seedance, Kling, Veo alebo AIAP MaaS a predvolený model pre nové úlohy."
 }

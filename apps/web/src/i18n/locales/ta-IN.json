@@ -3402,5 +3402,20 @@
   "This model does not support these settings. Adjust them and try again.": "இந்த மாதிரி இந்த அமைப்புகளை ஆதரிக்கவில்லை. அவற்றை மாற்றி மீண்டும் முயற்சிக்கவும்.",
   "Too many requests. Try again later.": "மிக அதிகமான கோரிக்கைகள் உள்ளன. பிறகு மீண்டும் முயற்சிக்கவும்.",
   "The official service could not confirm the generation result. Try again.": "அதிகாரப்பூர்வ சேவையால் உருவாக்க முடிவை உறுதிப்படுத்த முடியவில்லை. மீண்டும் முயற்சிக்கவும்.",
-  "The official service could not confirm the generation result. Try again (Request ID: {{0}}).": "அதிகாரப்பூர்வ சேவையால் உருவாக்க முடிவை உறுதிப்படுத்த முடியவில்லை. மீண்டும் முயற்சிக்கவும் (கோரிக்கை ஐடி: {{0}})."
+  "The official service could not confirm the generation result. Try again (Request ID: {{0}}).": "அதிகாரப்பூர்வ சேவையால் உருவாக்க முடிவை உறுதிப்படுத்த முடியவில்லை. மீண்டும் முயற்சிக்கவும் (கோரிக்கை ஐடி: {{0}}).",
+  "Audio Transcription": "ஆடியோ படியெடுத்தல்",
+  "Cover Generator": "அட்டை உருவாக்கி",
+  "Creation navigation": "உருவாக்க வழிசெலுத்தல்",
+  "Image to Image": "படத்திலிருந்து படம்",
+  "Image to Video": "படத்திலிருந்து வீடியோ",
+  "Loading local runtime": "உள்ளூர் இயக்க நேரம் ஏற்றப்படுகிறது",
+  "Local runtime is not connected; cannot send task.": "உள்ளூர் இயக்க நேரம் இணைக்கப்படவில்லை; பணியை அனுப்ப முடியாது.",
+  "Local runtime is ready": "உள்ளூர் இயக்க நேரம் தயாராக உள்ளது",
+  "Text": "உரை",
+  "Text to Image": "உரையிலிருந்து படம்",
+  "Text to Video": "உரையிலிருந்து வீடியோ",
+  "The selected model does not support reference images": "தேர்ந்தெடுக்கப்பட்ட மாதிரி குறிப்புப் படங்களை ஆதரிக்கவில்லை",
+  "Video Transcription": "வீடியோ படியெடுத்தல்",
+  "Voiceover": "குரல் ஓவர்",
+  "Configure Seedance, Kling, Veo, or AIAP MaaS video generation and the default model for new tasks.": "Seedance, Kling, Veo, அல்லது AIAP MaaS வீடியோ உருவாக்கம் மற்றும் புதிய பணிகளுக்கான இயல்புநிலை மாதிரியை உள்ளமைக்கவும்."
 }

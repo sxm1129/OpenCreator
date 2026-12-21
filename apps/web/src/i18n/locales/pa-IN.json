@@ -3402,5 +3402,20 @@
   "This model does not support these settings. Adjust them and try again.": "ਇਹ ਮਾਡਲ ਇਹਨਾਂ ਸੈਟਿੰਗਾਂ ਦਾ ਸਮਰਥਨ ਨਹੀਂ ਕਰਦਾ। ਇਹਨਾਂ ਨੂੰ ਬਦਲ ਕੇ ਦੁਬਾਰਾ ਕੋਸ਼ਿਸ਼ ਕਰੋ।",
   "Too many requests. Try again later.": "ਬਹੁਤ ਜ਼ਿਆਦਾ ਬੇਨਤੀਆਂ ਹਨ। ਬਾਅਦ ਵਿੱਚ ਦੁਬਾਰਾ ਕੋਸ਼ਿਸ਼ ਕਰੋ।",
   "The official service could not confirm the generation result. Try again.": "ਸਰਕਾਰੀ ਸੇਵਾ ਜਨਰੇਸ਼ਨ ਦੇ ਨਤੀਜੇ ਦੀ ਪੁਸ਼ਟੀ ਨਹੀਂ ਕਰ ਸਕੀ। ਦੁਬਾਰਾ ਕੋਸ਼ਿਸ਼ ਕਰੋ।",
-  "The official service could not confirm the generation result. Try again (Request ID: {{0}}).": "ਸਰਕਾਰੀ ਸੇਵਾ ਜਨਰੇਸ਼ਨ ਦੇ ਨਤੀਜੇ ਦੀ ਪੁਸ਼ਟੀ ਨਹੀਂ ਕਰ ਸਕੀ। ਦੁਬਾਰਾ ਕੋਸ਼ਿਸ਼ ਕਰੋ (ਬੇਨਤੀ ID: {{0}})।"
+  "The official service could not confirm the generation result. Try again (Request ID: {{0}}).": "ਸਰਕਾਰੀ ਸੇਵਾ ਜਨਰੇਸ਼ਨ ਦੇ ਨਤੀਜੇ ਦੀ ਪੁਸ਼ਟੀ ਨਹੀਂ ਕਰ ਸਕੀ। ਦੁਬਾਰਾ ਕੋਸ਼ਿਸ਼ ਕਰੋ (ਬੇਨਤੀ ID: {{0}})।",
+  "Audio Transcription": "ਆਡੀਓ ਟ੍ਰਾਂਸਕ੍ਰਿਪਸ਼ਨ",
+  "Cover Generator": "ਕਵਰ ਜਨਰੇਟਰ",
+  "Creation navigation": "ਰਚਨਾ ਨੈਵੀਗੇਸ਼ਨ",
+  "Image to Image": "ਚਿੱਤਰ ਤੋਂ ਚਿੱਤਰ",
+  "Image to Video": "ਚਿੱਤਰ ਤੋਂ ਵੀਡੀਓ",
+  "Loading local runtime": "ਲੋਕਲ ਰਨਟਾਈਮ ਲੋਡ ਹੋ ਰਿਹਾ ਹੈ",
+  "Local runtime is not connected; cannot send task.": "ਲੋਕਲ ਰਨਟਾਈਮ ਕਨੈਕਟ ਨਹੀਂ ਹੈ; ਕੰਮ ਨਹੀਂ ਭੇਜਿਆ ਜਾ ਸਕਦਾ।",
+  "Local runtime is ready": "ਲੋਕਲ ਰਨਟਾਈਮ ਤਿਆਰ ਹੈ",
+  "Text": "ਟੈਕਸਟ",
+  "Text to Image": "ਟੈਕਸਟ ਤੋਂ ਚਿੱਤਰ",
+  "Text to Video": "ਟੈਕਸਟ ਤੋਂ ਵੀਡੀਓ",
+  "The selected model does not support reference images": "ਚੁਣਿਆ ਮਾਡਲ ਹਵਾਲਾ ਚਿੱਤਰਾਂ ਦਾ ਸਮਰਥਨ ਨਹੀਂ ਕਰਦਾ",
+  "Video Transcription": "ਵੀਡੀਓ ਟ੍ਰਾਂਸਕ੍ਰਿਪਸ਼ਨ",
+  "Voiceover": "ਵੌਇਸਓਵਰ",
+  "Configure Seedance, Kling, Veo, or AIAP MaaS video generation and the default model for new tasks.": "ਨਵੇਂ ਕੰਮਾਂ ਲਈ Seedance, Kling, Veo, ਜਾਂ AIAP MaaS ਵੀਡੀਓ ਜਨਰੇਸ਼ਨ ਅਤੇ ਡਿਫੌਲਟ ਮਾਡਲ ਨੂੰ ਕੌਂਫਿਗਰ ਕਰੋ।"
 }

@@ -3402,5 +3402,20 @@
   "This model does not support these settings. Adjust them and try again.": "हे मॉडेल या सेटिंग्जना सपोर्ट करत नाही. त्या बदलून पुन्हा प्रयत्न करा.",
   "Too many requests. Try again later.": "खूप जास्त विनंत्या आल्या आहेत. नंतर पुन्हा प्रयत्न करा.",
   "The official service could not confirm the generation result. Try again.": "अधिकृत सेवा जनरेशन निकालाची पुष्टी करू शकली नाही. पुन्हा प्रयत्न करा.",
-  "The official service could not confirm the generation result. Try again (Request ID: {{0}}).": "अधिकृत सेवा जनरेशन निकालाची पुष्टी करू शकली नाही. पुन्हा प्रयत्न करा (विनंती आयडी: {{0}})."
+  "The official service could not confirm the generation result. Try again (Request ID: {{0}}).": "अधिकृत सेवा जनरेशन निकालाची पुष्टी करू शकली नाही. पुन्हा प्रयत्न करा (विनंती आयडी: {{0}}).",
+  "Audio Transcription": "ऑडिओ ट्रान्सक्रिप्शन",
+  "Cover Generator": "कव्हर जनरेटर",
+  "Creation navigation": "निर्मिती नेव्हिगेशन",
+  "Image to Image": "प्रतिमा ते प्रतिमा",
+  "Image to Video": "प्रतिमा ते व्हिडिओ",
+  "Loading local runtime": "लोकल रनटाइम लोड होत आहे",
+  "Local runtime is not connected; cannot send task.": "लोकल रनटाइम कनेक्ट नाही; कार्य पाठवता येत नाही.",
+  "Local runtime is ready": "लोकल रनटाइम तयार आहे",
+  "Text": "मजकूर",
+  "Text to Image": "मजकूर ते प्रतिमा",
+  "Text to Video": "मजकूर ते व्हिडिओ",
+  "The selected model does not support reference images": "निवडलेले मॉडेल संदर्भ प्रतिमांना समर्थन देत नाही",
+  "Video Transcription": "व्हिडिओ ट्रान्सक्रिप्शन",
+  "Voiceover": "व्हॉइसओव्हर",
+  "Configure Seedance, Kling, Veo, or AIAP MaaS video generation and the default model for new tasks.": "Seedance, Kling, Veo, किंवा AIAP MaaS व्हिडिओ निर्मिती आणि नवीन कार्यांसाठी डीफॉल्ट मॉडेल कॉन्फिगर करा."
 }

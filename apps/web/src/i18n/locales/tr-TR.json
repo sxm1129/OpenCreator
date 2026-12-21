@@ -3402,5 +3402,20 @@
   "This model does not support these settings. Adjust them and try again.": "Bu model bu ayarları desteklemiyor. Ayarları değiştirip tekrar deneyin.",
   "Too many requests. Try again later.": "Çok fazla istek gönderildi. Daha sonra tekrar deneyin.",
   "The official service could not confirm the generation result. Try again.": "Resmî hizmet oluşturma sonucunu doğrulayamadı. Tekrar deneyin.",
-  "The official service could not confirm the generation result. Try again (Request ID: {{0}}).": "Resmî hizmet oluşturma sonucunu doğrulayamadı. Tekrar deneyin (İstek kimliği: {{0}})."
+  "The official service could not confirm the generation result. Try again (Request ID: {{0}}).": "Resmî hizmet oluşturma sonucunu doğrulayamadı. Tekrar deneyin (İstek kimliği: {{0}}).",
+  "Audio Transcription": "Ses Transkripsiyonu",
+  "Cover Generator": "Kapak Oluşturucu",
+  "Creation navigation": "Oluşturma gezinmesi",
+  "Image to Image": "Görselden Görsele",
+  "Image to Video": "Görselden Videoya",
+  "Loading local runtime": "Yerel çalışma zamanı yükleniyor",
+  "Local runtime is not connected; cannot send task.": "Yerel çalışma zamanı bağlı değil; görev gönderilemiyor.",
+  "Local runtime is ready": "Yerel çalışma zamanı hazır",
+  "Text": "Metin",
+  "Text to Image": "Metinden Görsele",
+  "Text to Video": "Metinden Videoya",
+  "The selected model does not support reference images": "Seçilen model referans görselleri desteklemiyor",
+  "Video Transcription": "Video Transkripsiyonu",
+  "Voiceover": "Seslendirme",
+  "Configure Seedance, Kling, Veo, or AIAP MaaS video generation and the default model for new tasks.": "Seedance, Kling, Veo veya AIAP MaaS video oluşturmayı ve yeni görevler için varsayılan modeli yapılandırın."
 }

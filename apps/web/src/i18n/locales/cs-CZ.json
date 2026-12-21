@@ -3402,5 +3402,20 @@
   "This model does not support these settings. Adjust them and try again.": "Tento model tato nastavení nepodporuje. Upravte je a zkuste to znovu.",
   "Too many requests. Try again later.": "Příliš mnoho požadavků. Zkuste to znovu později.",
   "The official service could not confirm the generation result. Try again.": "Oficiální službě se nepodařilo potvrdit výsledek generování. Zkuste to znovu.",
-  "The official service could not confirm the generation result. Try again (Request ID: {{0}}).": "Oficiální službě se nepodařilo potvrdit výsledek generování. Zkuste to znovu (ID požadavku: {{0}})."
+  "The official service could not confirm the generation result. Try again (Request ID: {{0}}).": "Oficiální službě se nepodařilo potvrdit výsledek generování. Zkuste to znovu (ID požadavku: {{0}}).",
+  "Audio Transcription": "Přepis audia",
+  "Cover Generator": "Generátor obalů",
+  "Creation navigation": "Navigace tvorby",
+  "Image to Image": "Obrázek na obrázek",
+  "Image to Video": "Obrázek na video",
+  "Loading local runtime": "Načítání lokálního běhového prostředí",
+  "Local runtime is not connected; cannot send task.": "Lokální běhové prostředí není připojeno; úlohu nelze odeslat.",
+  "Local runtime is ready": "Lokální běhové prostředí je připraveno",
+  "Text": "Text",
+  "Text to Image": "Text na obrázek",
+  "Text to Video": "Text na video",
+  "The selected model does not support reference images": "Vybraný model nepodporuje referenční obrázky",
+  "Video Transcription": "Přepis videa",
+  "Voiceover": "Komentář",
+  "Configure Seedance, Kling, Veo, or AIAP MaaS video generation and the default model for new tasks.": "Nakonfigurujte generování videa Seedance, Kling, Veo nebo AIAP MaaS a výchozí model pro nové úlohy."
 }

@@ -3402,5 +3402,20 @@
   "This model does not support these settings. Adjust them and try again.": "מודל זה אינו תומך בהגדרות אלה. שנה אותן ונסה שוב.",
   "Too many requests. Try again later.": "יותר מדי בקשות. נסה שוב מאוחר יותר.",
   "The official service could not confirm the generation result. Try again.": "השירות הרשמי לא הצליח לאשר את תוצאת היצירה. נסה שוב.",
-  "The official service could not confirm the generation result. Try again (Request ID: {{0}}).": "השירות הרשמי לא הצליח לאשר את תוצאת היצירה. נסה שוב (מזהה בקשה: {{0}})."
+  "The official service could not confirm the generation result. Try again (Request ID: {{0}}).": "השירות הרשמי לא הצליח לאשר את תוצאת היצירה. נסה שוב (מזהה בקשה: {{0}}).",
+  "Audio Transcription": "תמלול שמע",
+  "Cover Generator": "מחולל עטיפות",
+  "Creation navigation": "ניווט יצירה",
+  "Image to Image": "תמונה לתמונה",
+  "Image to Video": "תמונה לווידאו",
+  "Loading local runtime": "טוען את סביבת הריצה המקומית",
+  "Local runtime is not connected; cannot send task.": "סביבת הריצה המקומית אינה מחוברת; לא ניתן לשלוח את המשימה.",
+  "Local runtime is ready": "סביבת הריצה המקומית מוכנה",
+  "Text": "טקסט",
+  "Text to Image": "טקסט לתמונה",
+  "Text to Video": "טקסט לווידאו",
+  "The selected model does not support reference images": "המודל שנבחר אינו תומך בתמונות ייחוס",
+  "Video Transcription": "תמלול וידאו",
+  "Voiceover": "קריינות",
+  "Configure Seedance, Kling, Veo, or AIAP MaaS video generation and the default model for new tasks.": "הגדר יצירת וידאו באמצעות Seedance, Kling, Veo או AIAP MaaS ואת מודל ברירת המחדל למשימות חדשות."
 }

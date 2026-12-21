@@ -3402,5 +3402,20 @@
   "This model does not support these settings. Adjust them and try again.": "Tämä malli ei tue näitä asetuksia. Muuta niitä ja yritä uudelleen.",
   "Too many requests. Try again later.": "Liian monta pyyntöä. Yritä myöhemmin uudelleen.",
   "The official service could not confirm the generation result. Try again.": "Virallinen palvelu ei voinut vahvistaa generoinnin tulosta. Yritä uudelleen.",
-  "The official service could not confirm the generation result. Try again (Request ID: {{0}}).": "Virallinen palvelu ei voinut vahvistaa generoinnin tulosta. Yritä uudelleen (Pyynnön tunnus: {{0}})."
+  "The official service could not confirm the generation result. Try again (Request ID: {{0}}).": "Virallinen palvelu ei voinut vahvistaa generoinnin tulosta. Yritä uudelleen (Pyynnön tunnus: {{0}}).",
+  "Audio Transcription": "Äänen litterointi",
+  "Cover Generator": "Kansigeneraattori",
+  "Creation navigation": "Luontinavigointi",
+  "Image to Image": "Kuvasta kuvaksi",
+  "Image to Video": "Kuvasta videoksi",
+  "Loading local runtime": "Ladataan paikallista ajonaikaista ympäristöä",
+  "Local runtime is not connected; cannot send task.": "Paikallinen ajonaikainen ympäristö ei ole yhdistetty; tehtävää ei voi lähettää.",
+  "Local runtime is ready": "Paikallinen ajonaikainen ympäristö on valmis",
+  "Text": "Teksti",
+  "Text to Image": "Tekstistä kuvaksi",
+  "Text to Video": "Tekstistä videoksi",
+  "The selected model does not support reference images": "Valittu malli ei tue viitekuvia",
+  "Video Transcription": "Videon litterointi",
+  "Voiceover": "Selostus",
+  "Configure Seedance, Kling, Veo, or AIAP MaaS video generation and the default model for new tasks.": "Määritä Seedance-, Kling-, Veo- tai AIAP MaaS -videon luonti ja oletusmalli uusille tehtäville."
 }

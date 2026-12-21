@@ -3402,5 +3402,20 @@
   "This model does not support these settings. Adjust them and try again.": "Acest model nu acceptă aceste setări. Ajustați-le și încercați din nou.",
   "Too many requests. Try again later.": "Prea multe cereri. Încercați din nou mai târziu.",
   "The official service could not confirm the generation result. Try again.": "Serviciul oficial nu a putut confirma rezultatul generării. Încercați din nou.",
-  "The official service could not confirm the generation result. Try again (Request ID: {{0}}).": "Serviciul oficial nu a putut confirma rezultatul generării. Încercați din nou (ID cerere: {{0}})."
+  "The official service could not confirm the generation result. Try again (Request ID: {{0}}).": "Serviciul oficial nu a putut confirma rezultatul generării. Încercați din nou (ID cerere: {{0}}).",
+  "Audio Transcription": "Transcriere audio",
+  "Cover Generator": "Generator de coperți",
+  "Creation navigation": "Navigare creare",
+  "Image to Image": "Imagine în imagine",
+  "Image to Video": "Imagine în video",
+  "Loading local runtime": "Se încarcă mediul de execuție local",
+  "Local runtime is not connected; cannot send task.": "Mediul de execuție local nu este conectat; sarcina nu poate fi trimisă.",
+  "Local runtime is ready": "Mediul de execuție local este gata",
+  "Text": "Text",
+  "Text to Image": "Text în imagine",
+  "Text to Video": "Text în video",
+  "The selected model does not support reference images": "Modelul selectat nu acceptă imagini de referință",
+  "Video Transcription": "Transcriere video",
+  "Voiceover": "Voce din off",
+  "Configure Seedance, Kling, Veo, or AIAP MaaS video generation and the default model for new tasks.": "Configurați generarea video Seedance, Kling, Veo sau AIAP MaaS și modelul implicit pentru sarcini noi."
 }

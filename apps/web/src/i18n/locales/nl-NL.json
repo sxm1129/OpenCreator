@@ -3402,5 +3402,20 @@
   "This model does not support these settings. Adjust them and try again.": "Dit model ondersteunt deze instellingen niet. Pas ze aan en probeer het opnieuw.",
   "Too many requests. Try again later.": "Te veel verzoeken. Probeer het later opnieuw.",
   "The official service could not confirm the generation result. Try again.": "De officiële dienst kon het generatieresultaat niet bevestigen. Probeer het opnieuw.",
-  "The official service could not confirm the generation result. Try again (Request ID: {{0}}).": "De officiële dienst kon het generatieresultaat niet bevestigen. Probeer het opnieuw (Verzoek-ID: {{0}})."
+  "The official service could not confirm the generation result. Try again (Request ID: {{0}}).": "De officiële dienst kon het generatieresultaat niet bevestigen. Probeer het opnieuw (Verzoek-ID: {{0}}).",
+  "Audio Transcription": "Audiotranscriptie",
+  "Cover Generator": "Omslaggenerator",
+  "Creation navigation": "Creatienavigatie",
+  "Image to Image": "Afbeelding naar afbeelding",
+  "Image to Video": "Afbeelding naar video",
+  "Loading local runtime": "Lokale runtime wordt geladen",
+  "Local runtime is not connected; cannot send task.": "De lokale runtime is niet verbonden; taak kan niet worden verzonden.",
+  "Local runtime is ready": "Lokale runtime is gereed",
+  "Text": "Tekst",
+  "Text to Image": "Tekst naar afbeelding",
+  "Text to Video": "Tekst naar video",
+  "The selected model does not support reference images": "Het geselecteerde model ondersteunt geen referentieafbeeldingen",
+  "Video Transcription": "Videotranscriptie",
+  "Voiceover": "Voice-over",
+  "Configure Seedance, Kling, Veo, or AIAP MaaS video generation and the default model for new tasks.": "Configureer Seedance, Kling, Veo of AIAP MaaS videogeneratie en het standaardmodel voor nieuwe taken."
 }

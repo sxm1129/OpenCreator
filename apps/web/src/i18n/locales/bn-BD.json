@@ -3402,5 +3402,20 @@
   "This model does not support these settings. Adjust them and try again.": "এই মডেলটি এই সেটিংস সমর্থন করে না। সেগুলো পরিবর্তন করে আবার চেষ্টা করুন।",
   "Too many requests. Try again later.": "অত্যধিক অনুরোধ পাঠানো হয়েছে। পরে আবার চেষ্টা করুন।",
   "The official service could not confirm the generation result. Try again.": "অফিশিয়াল সার্ভিস জেনারেশনের ফলাফল নিশ্চিত করতে পারেনি। আবার চেষ্টা করুন।",
-  "The official service could not confirm the generation result. Try again (Request ID: {{0}}).": "অফিশিয়াল সার্ভিস জেনারেশনের ফলাফল নিশ্চিত করতে পারেনি। আবার চেষ্টা করুন (অনুরোধ আইডি: {{0}})।"
+  "The official service could not confirm the generation result. Try again (Request ID: {{0}}).": "অফিশিয়াল সার্ভিস জেনারেশনের ফলাফল নিশ্চিত করতে পারেনি। আবার চেষ্টা করুন (অনুরোধ আইডি: {{0}})।",
+  "Audio Transcription": "অডিও ট্রান্সক্রিপশন",
+  "Cover Generator": "কভার জেনারেটর",
+  "Creation navigation": "ক্রিয়েশন নেভিগেশন",
+  "Image to Image": "ছবি থেকে ছবি",
+  "Image to Video": "ছবি থেকে ভিডিও",
+  "Loading local runtime": "লোকাল রানটাইম লোড হচ্ছে",
+  "Local runtime is not connected; cannot send task.": "লোকাল রানটাইম সংযুক্ত নয়; কাজ পাঠানো যাচ্ছে না।",
+  "Local runtime is ready": "লোকাল রানটাইম প্রস্তুত",
+  "Text": "টেক্সট",
+  "Text to Image": "টেক্সট থেকে ছবি",
+  "Text to Video": "টেক্সট থেকে ভিডিও",
+  "The selected model does not support reference images": "নির্বাচিত মডেলটি রেফারেন্স ছবি সমর্থন করে না",
+  "Video Transcription": "ভিডিও ট্রান্সক্রিপশন",
+  "Voiceover": "ভয়েসওভার",
+  "Configure Seedance, Kling, Veo, or AIAP MaaS video generation and the default model for new tasks.": "নতুন কাজের জন্য Seedance, Kling, Veo, বা AIAP MaaS ভিডিও জেনারেশন এবং ডিফল্ট মডেল কনফিগার করুন।"
 }

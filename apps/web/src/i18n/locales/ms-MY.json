@@ -3402,5 +3402,20 @@
   "This model does not support these settings. Adjust them and try again.": "Model ini tidak menyokong tetapan ini. Laraskan tetapan dan cuba lagi.",
   "Too many requests. Try again later.": "Terlalu banyak permintaan. Cuba lagi nanti.",
   "The official service could not confirm the generation result. Try again.": "Perkhidmatan rasmi tidak dapat mengesahkan keputusan penjanaan. Cuba lagi.",
-  "The official service could not confirm the generation result. Try again (Request ID: {{0}}).": "Perkhidmatan rasmi tidak dapat mengesahkan keputusan penjanaan. Cuba lagi (ID Permintaan: {{0}})."
+  "The official service could not confirm the generation result. Try again (Request ID: {{0}}).": "Perkhidmatan rasmi tidak dapat mengesahkan keputusan penjanaan. Cuba lagi (ID Permintaan: {{0}}).",
+  "Audio Transcription": "Transkripsi Audio",
+  "Cover Generator": "Penjana Kulit",
+  "Creation navigation": "Navigasi penciptaan",
+  "Image to Image": "Imej ke Imej",
+  "Image to Video": "Imej ke Video",
+  "Loading local runtime": "Memuatkan masa jalan setempat",
+  "Local runtime is not connected; cannot send task.": "Masa jalan setempat tidak disambungkan; tugas tidak dapat dihantar.",
+  "Local runtime is ready": "Masa jalan setempat sedia",
+  "Text": "Teks",
+  "Text to Image": "Teks ke Imej",
+  "Text to Video": "Teks ke Video",
+  "The selected model does not support reference images": "Model yang dipilih tidak menyokong imej rujukan",
+  "Video Transcription": "Transkripsi Video",
+  "Voiceover": "Alih suara",
+  "Configure Seedance, Kling, Veo, or AIAP MaaS video generation and the default model for new tasks.": "Konfigurasikan penjanaan video Seedance, Kling, Veo atau AIAP MaaS dan model lalai untuk tugasan baharu."
 }

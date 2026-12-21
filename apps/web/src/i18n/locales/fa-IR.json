@@ -3402,5 +3402,20 @@
   "This model does not support these settings. Adjust them and try again.": "این مدل از این تنظیمات پشتیبانی نمی‌کند. آن‌ها را تغییر دهید و دوباره امتحان کنید.",
   "Too many requests. Try again later.": "تعداد درخواست‌ها بیش از حد است. بعداً دوباره امتحان کنید.",
   "The official service could not confirm the generation result. Try again.": "سرویس رسمی نتوانست نتیجه تولید را تأیید کند. دوباره امتحان کنید.",
-  "The official service could not confirm the generation result. Try again (Request ID: {{0}}).": "سرویس رسمی نتوانست نتیجه تولید را تأیید کند. دوباره امتحان کنید (شناسه درخواست: {{0}})."
+  "The official service could not confirm the generation result. Try again (Request ID: {{0}}).": "سرویس رسمی نتوانست نتیجه تولید را تأیید کند. دوباره امتحان کنید (شناسه درخواست: {{0}}).",
+  "Audio Transcription": "رونویسی صوتی",
+  "Cover Generator": "سازنده کاور",
+  "Creation navigation": "ناوبری ساخت",
+  "Image to Image": "تصویر به تصویر",
+  "Image to Video": "تصویر به ویدیو",
+  "Loading local runtime": "در حال بارگذاری محیط اجرای محلی",
+  "Local runtime is not connected; cannot send task.": "محیط اجرای محلی متصل نیست؛ امکان ارسال کار وجود ندارد.",
+  "Local runtime is ready": "محیط اجرای محلی آماده است",
+  "Text": "متن",
+  "Text to Image": "متن به تصویر",
+  "Text to Video": "متن به ویدیو",
+  "The selected model does not support reference images": "مدل انتخاب‌شده از تصاویر مرجع پشتیبانی نمی‌کند",
+  "Video Transcription": "رونویسی ویدیو",
+  "Voiceover": "گویندگی",
+  "Configure Seedance, Kling, Veo, or AIAP MaaS video generation and the default model for new tasks.": "تولید ویدیوی Seedance، Kling، Veo یا AIAP MaaS و مدل پیش‌فرض برای کارهای جدید را پیکربندی کنید."
 }

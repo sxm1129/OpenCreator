@@ -3402,5 +3402,20 @@
   "This model does not support these settings. Adjust them and try again.": "Mô hình này không hỗ trợ các cài đặt này. Hãy điều chỉnh và thử lại.",
   "Too many requests. Try again later.": "Quá nhiều yêu cầu. Vui lòng thử lại sau.",
   "The official service could not confirm the generation result. Try again.": "Dịch vụ chính thức không thể xác nhận kết quả tạo. Vui lòng thử lại.",
-  "The official service could not confirm the generation result. Try again (Request ID: {{0}}).": "Dịch vụ chính thức không thể xác nhận kết quả tạo. Vui lòng thử lại (ID yêu cầu: {{0}})."
+  "The official service could not confirm the generation result. Try again (Request ID: {{0}}).": "Dịch vụ chính thức không thể xác nhận kết quả tạo. Vui lòng thử lại (ID yêu cầu: {{0}}).",
+  "Audio Transcription": "Chép lời âm thanh",
+  "Cover Generator": "Trình tạo ảnh bìa",
+  "Creation navigation": "Điều hướng sáng tạo",
+  "Image to Image": "Ảnh sang ảnh",
+  "Image to Video": "Ảnh sang video",
+  "Loading local runtime": "Đang tải runtime cục bộ",
+  "Local runtime is not connected; cannot send task.": "Runtime cục bộ chưa được kết nối; không thể gửi tác vụ.",
+  "Local runtime is ready": "Runtime cục bộ đã sẵn sàng",
+  "Text": "Văn bản",
+  "Text to Image": "Văn bản sang ảnh",
+  "Text to Video": "Văn bản sang video",
+  "The selected model does not support reference images": "Mô hình đã chọn không hỗ trợ ảnh tham chiếu",
+  "Video Transcription": "Chép lời video",
+  "Voiceover": "Lồng tiếng",
+  "Configure Seedance, Kling, Veo, or AIAP MaaS video generation and the default model for new tasks.": "Cấu hình tạo video bằng Seedance, Kling, Veo hoặc AIAP MaaS và mô hình mặc định cho tác vụ mới."
 }

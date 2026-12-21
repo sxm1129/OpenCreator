@@ -3402,5 +3402,20 @@
   "This model does not support these settings. Adjust them and try again.": "यह मॉडल इन सेटिंग्स का समर्थन नहीं करता है। इन्हें बदलकर पुनः प्रयास करें।",
   "Too many requests. Try again later.": "बहुत अधिक अनुरोध किए गए हैं। बाद में पुनः प्रयास करें।",
   "The official service could not confirm the generation result. Try again.": "आधिकारिक सेवा जनरेशन परिणाम की पुष्टि नहीं कर सकी। पुनः प्रयास करें।",
-  "The official service could not confirm the generation result. Try again (Request ID: {{0}}).": "आधिकारिक सेवा जनरेशन परिणाम की पुष्टि नहीं कर सकी। पुनः प्रयास करें (अनुरोध आईडी: {{0}})।"
+  "The official service could not confirm the generation result. Try again (Request ID: {{0}}).": "आधिकारिक सेवा जनरेशन परिणाम की पुष्टि नहीं कर सकी। पुनः प्रयास करें (अनुरोध आईडी: {{0}})।",
+  "Audio Transcription": "ऑडियो ट्रांसक्रिप्शन",
+  "Cover Generator": "कवर जनरेटर",
+  "Creation navigation": "क्रिएशन नेविगेशन",
+  "Image to Image": "इमेज से इमेज",
+  "Image to Video": "इमेज से वीडियो",
+  "Loading local runtime": "लोकल रनटाइम लोड हो रहा है",
+  "Local runtime is not connected; cannot send task.": "लोकल रनटाइम कनेक्ट नहीं है; कार्य नहीं भेजा जा सकता।",
+  "Local runtime is ready": "लोकल रनटाइम तैयार है",
+  "Text": "टेक्स्ट",
+  "Text to Image": "टेक्स्ट से इमेज",
+  "Text to Video": "टेक्स्ट से वीडियो",
+  "The selected model does not support reference images": "चयनित मॉडल रेफ़रेंस छवियों का समर्थन नहीं करता",
+  "Video Transcription": "वीडियो ट्रांसक्रिप्शन",
+  "Voiceover": "वॉइसओवर",
+  "Configure Seedance, Kling, Veo, or AIAP MaaS video generation and the default model for new tasks.": "नए कार्यों के लिए Seedance, Kling, Veo या AIAP MaaS वीडियो जनरेशन और डिफ़ॉल्ट मॉडल कॉन्फ़िगर करें।"
 }

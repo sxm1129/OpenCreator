@@ -3402,5 +3402,20 @@
   "This model does not support these settings. Adjust them and try again.": "이 모델은 이 설정을 지원하지 않습니다. 설정을 변경한 후 다시 시도하세요.",
   "Too many requests. Try again later.": "요청이 너무 많습니다. 나중에 다시 시도하세요.",
   "The official service could not confirm the generation result. Try again.": "공식 서비스에서 생성 결과를 확인하지 못했습니다. 다시 시도하세요.",
-  "The official service could not confirm the generation result. Try again (Request ID: {{0}}).": "공식 서비스에서 생성 결과를 확인하지 못했습니다. 다시 시도하세요(요청 ID: {{0}})."
+  "The official service could not confirm the generation result. Try again (Request ID: {{0}}).": "공식 서비스에서 생성 결과를 확인하지 못했습니다. 다시 시도하세요(요청 ID: {{0}}).",
+  "Audio Transcription": "오디오 전사",
+  "Cover Generator": "커버 생성기",
+  "Creation navigation": "제작 탐색",
+  "Image to Image": "이미지에서 이미지",
+  "Image to Video": "이미지에서 비디오",
+  "Loading local runtime": "로컬 런타임 불러오는 중",
+  "Local runtime is not connected; cannot send task.": "로컬 런타임이 연결되어 있지 않아 작업을 보낼 수 없습니다.",
+  "Local runtime is ready": "로컬 런타임이 준비되었습니다",
+  "Text": "텍스트",
+  "Text to Image": "텍스트에서 이미지",
+  "Text to Video": "텍스트에서 비디오",
+  "The selected model does not support reference images": "선택한 모델은 참조 이미지를 지원하지 않습니다",
+  "Video Transcription": "비디오 전사",
+  "Voiceover": "보이스오버",
+  "Configure Seedance, Kling, Veo, or AIAP MaaS video generation and the default model for new tasks.": "Seedance, Kling, Veo 또는 AIAP MaaS 비디오 생성과 새 작업을 위한 기본 모델을 구성합니다."
 }

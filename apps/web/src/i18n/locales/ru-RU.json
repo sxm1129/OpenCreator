@@ -3402,5 +3402,20 @@
   "This model does not support these settings. Adjust them and try again.": "Эта модель не поддерживает такие параметры. Измените их и повторите попытку.",
   "Too many requests. Try again later.": "Слишком много запросов. Повторите попытку позже.",
   "The official service could not confirm the generation result. Try again.": "Официальный сервис не смог подтвердить результат генерации. Повторите попытку.",
-  "The official service could not confirm the generation result. Try again (Request ID: {{0}}).": "Официальный сервис не смог подтвердить результат генерации. Повторите попытку (ID запроса: {{0}})."
+  "The official service could not confirm the generation result. Try again (Request ID: {{0}}).": "Официальный сервис не смог подтвердить результат генерации. Повторите попытку (ID запроса: {{0}}).",
+  "Audio Transcription": "Транскрибация аудио",
+  "Cover Generator": "Генератор обложек",
+  "Creation navigation": "Навигация создания",
+  "Image to Image": "Изображение в изображение",
+  "Image to Video": "Изображение в видео",
+  "Loading local runtime": "Загрузка локальной среды выполнения",
+  "Local runtime is not connected; cannot send task.": "Локальная среда выполнения не подключена; невозможно отправить задачу.",
+  "Local runtime is ready": "Локальная среда выполнения готова",
+  "Text": "Текст",
+  "Text to Image": "Текст в изображение",
+  "Text to Video": "Текст в видео",
+  "The selected model does not support reference images": "Выбранная модель не поддерживает референсные изображения",
+  "Video Transcription": "Транскрибация видео",
+  "Voiceover": "Озвучка",
+  "Configure Seedance, Kling, Veo, or AIAP MaaS video generation and the default model for new tasks.": "Настройте генерацию видео Seedance, Kling, Veo или AIAP MaaS и модель по умолчанию для новых задач."
 }
