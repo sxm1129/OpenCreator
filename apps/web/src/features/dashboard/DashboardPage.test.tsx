@@ -1394,7 +1394,7 @@ describe('DashboardPage', () => {
     expect(within(videoTranslationCard).queryByText('Cinematic subtitles & dubbing')).not.toBeInTheDocument();
     const videoGenerationCard = screen.getByRole('button', { name: /Video Generation Seedance/ });
     expect(within(videoGenerationCard).queryByText('Generate video clips from text or a reference image')).not.toBeInTheDocument();
-    for (const model of ['Seedance', 'Veo', 'Kling']) expect(within(videoGenerationCard).getByText(model)).toBeInTheDocument();
+    for (const model of ['Seedance', 'Veo', 'Kling', 'AIAP MaaS']) expect(within(videoGenerationCard).getByText(model)).toBeInTheDocument();
     for (const model of ['GPT Images', 'Seedream', 'Nano Banana']) expect(screen.getByText(model)).toBeInTheDocument();
     expect(screen.queryByText('Generate images and visual assets')).not.toBeInTheDocument();
     expect(screen.getAllByText('Image Generation')).toHaveLength(2);
@@ -1775,7 +1775,7 @@ describe('DashboardPage', () => {
     expect(within(videoTranslationCard).queryByText('影视级字幕 · 配音 · 唇形同步')).not.toBeInTheDocument();
     const videoGenerationCard = screen.getByRole('button', { name: /^视频生成/ });
     expect(within(videoGenerationCard).queryByText('文字或参考图生成视频片段')).not.toBeInTheDocument();
-    for (const model of ['Seedance', 'Veo', 'Kling']) expect(within(videoGenerationCard).getByText(model)).toBeInTheDocument();
+    for (const model of ['Seedance', 'Veo', 'Kling', 'AIAP MaaS']) expect(within(videoGenerationCard).getByText(model)).toBeInTheDocument();
     for (const model of ['GPT Images', 'Seedream', 'Nano Banana']) expect(screen.getByText(model)).toBeInTheDocument();
     expect(screen.queryByText('生成创意图片与视觉素材')).not.toBeInTheDocument();
     const appCards = Array.from(container.querySelectorAll('.dashboard-app-card'));

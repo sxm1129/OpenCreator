@@ -2333,8 +2333,8 @@ export function AppController(props: AppControllerProps) {
         kind: 'diagnostic',
         id: createTimelineId('runtime_not_connected'),
         severity: 'error',
-        message: '本地运行内核尚未连接，无法发送任务。',
-        content: getConnectionStatusLabel(connectionState),
+        message: l('本地运行内核尚未连接，无法发送任务。', 'Local runtime is not connected; cannot send task.'),
+        content: getConnectionStatusLabel(connectionState, l),
         source: 'runtime'
       }
     ]);
@@ -4839,8 +4839,8 @@ export function AppController(props: AppControllerProps) {
         role="status"
         aria-label={
           connectionState.status === 'connected' && runtimeWorkspaceReady
-            ? getConnectionStatusLabel(connectionState)
-            : '正在加载本地运行内核'
+            ? getConnectionStatusLabel(connectionState, l)
+            : l('正在加载本地运行内核', 'Loading local runtime')
         }
         aria-live="polite"
       />
@@ -5203,8 +5203,11 @@ function PageLoading() {
   );
 }
 
-function getConnectionStatusLabel(connectionState: ConnectionState) {
-  if (connectionState.status === 'connected') return '本地运行内核正常';
+function getConnectionStatusLabel(
+  connectionState: ConnectionState,
+  l: ReturnType<typeof useLocalizedCopy>
+) {
+  if (connectionState.status === 'connected') return l('本地运行内核正常', 'Local runtime is ready');
   return connectionState.message;
 }
 

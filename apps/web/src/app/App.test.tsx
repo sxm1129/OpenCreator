@@ -1522,6 +1522,8 @@ describe('App', () => {
 
     expect(await screen.findByRole('form', { name: 'Video Translation' }))
       .toBeInTheDocument();
+    expect(await screen.findByRole('status', { name: 'Local runtime is ready' })).toBeInTheDocument();
+    expect(screen.queryByRole('status', { name: '本地运行内核正常' })).not.toBeInTheDocument();
     const file = new File(['local-video'], 'local.webm', {
       type: 'video/webm',
       lastModified: 123

@@ -243,6 +243,14 @@
   display: none;
 }
 
+.video-generation-reference[data-supported="false"] .video-generation-reference-upload {
+  cursor: not-allowed;
+}
+
+.video-generation-reference[data-supported="false"] .video-generation-reference-copy > small {
+  display: block;
+}
+
 .video-generation-reference-remove {
   position: absolute;
   z-index: 2;

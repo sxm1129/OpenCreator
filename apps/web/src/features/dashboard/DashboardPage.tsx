@@ -986,7 +986,7 @@ export default function DashboardPage(props: {
                       : workspace === 'video-generation' || workspace === 'image-generation' ? null : <span>{localize(description)}</span>}
                     {workspace === 'video-generation' || workspace === 'image-generation' ? <span className="dashboard-app-badges">
                       {(workspace === 'video-generation'
-                        ? ['Seedance', 'Veo', 'Kling']
+                        ? ['Seedance', 'Veo', 'Kling', 'AIAP MaaS']
                         : ['GPT Images', 'Seedream', 'Nano Banana']
                       ).map(model => <span className="dashboard-app-badge" key={model}>{model}</span>)}
                     </span> : null}

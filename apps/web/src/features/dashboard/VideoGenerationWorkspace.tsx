@@ -934,7 +934,7 @@ export default function VideoGenerationWorkspace(props: {
                 {props.embeddedTabs ?? <h2 id="video-prompt-title"><Clapperboard size={18} strokeWidth={1.7} aria-hidden="true" />{l('视频', 'Video')}</h2>}
                 {!props.embedded ? <span>{l('文字或参考图生成视频', 'Text or image to video')}</span> : null}
               </div>
-              <div className="video-generation-reference" data-loaded={Boolean(currentReferenceName)}>
+              <div className="video-generation-reference" data-loaded={Boolean(currentReferenceName)} data-supported={referenceSupported}>
                   <label className="video-generation-reference-upload" title={!referenceSupported ? l('当前模型不支持参考图', 'The selected model does not support reference images') : currentReferenceName ? l('更换参考图', 'Replace reference') : l('添加参考图', 'Add reference image')}>
                     <input
                       type="file"
@@ -951,10 +951,12 @@ export default function VideoGenerationWorkspace(props: {
                         ? <img src={referenceImageUrl} alt={l('视频参考图预览', 'Video reference preview')} />
                         : <ImagePlus size={24} strokeWidth={1.5} />}
                     </span>
-                    {!currentReferenceName ? <span className="video-generation-reference-copy">
+                    {!currentReferenceName || !referenceSupported ? <span className="video-generation-reference-copy">
                       <span><strong>{l('参考图', 'Reference', 'Referens')}</strong>
-                        <small>{l('选填', 'Optional')}</small></span>
-                      <small>{l('支持 JPG、PNG、WebP，最大 5MB', 'JPG, PNG, or WebP, up to 5 MB')}</small>
+                        <small>{referenceSupported ? l('选填', 'Optional') : l('不支持', 'Unavailable')}</small></span>
+                      <small>{referenceSupported
+                        ? l('支持 JPG、PNG、WebP，最大 5MB', 'JPG, PNG, or WebP, up to 5 MB')
+                        : l('当前模型不支持参考图', 'The selected model does not support reference images')}</small>
                     </span> : null}
                     <span className="video-generation-reference-count">{currentReferenceName ? 1 : 0}/1</span>
                   </label>

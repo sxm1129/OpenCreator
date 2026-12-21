@@ -1637,6 +1637,12 @@ describe('VideoGenerationWorkspace', () => {
     });
 
     await waitFor(() => expect(screen.getByLabelText(language === 'zh-CN' ? '上传视频参考图' : 'Upload video reference image')).toBeDisabled());
+    const referenceCopy = screen.getByLabelText(language === 'zh-CN' ? '上传视频参考图' : 'Upload video reference image').closest('label');
+    expect(referenceCopy?.parentElement).toHaveAttribute('data-supported', 'false');
+    expect(referenceCopy).toHaveTextContent(expectedError);
+    expect(referenceCopy).toHaveTextContent(language === 'zh-CN' ? '不支持' : 'Unavailable');
+    expect(referenceCopy).not.toHaveTextContent(language === 'zh-CN' ? '选填' : 'Optional');
+    expect(referenceCopy).not.toHaveTextContent(language === 'zh-CN' ? '支持 JPG、PNG、WebP' : 'JPG, PNG, or WebP');
     fireEvent.click(screen.getByRole('button', { name: submitLabel }));
     await waitFor(() => expect(screen.getAllByText(expectedError).length).toBeGreaterThan(0));
   });
