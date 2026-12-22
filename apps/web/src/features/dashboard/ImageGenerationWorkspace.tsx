@@ -3,6 +3,9 @@ import {
   createDefaultCreatorServicesConfig,
   imageModelOptions,
   imageSizeAspectRatio,
+  isAiapBaseUrl,
+  isAiapFixedGptImage2,
+  migrateOpenAiImageModel,
   type CreatorServicesConfig,
   type CreatorServicesCredentialField,
   gatewayModelIdMatches,
@@ -128,9 +131,26 @@ export default function ImageGenerationWorkspace(props: {
   const localConfigured = imageConfig !== null && (localProvider === 'codex-native' ? codexImageReady === true
     : localProvider === 'kling' ? configuredCredentials.includes('image.kling.accessKey') && configuredCredentials.includes('image.kling.secretKey') && !!imageConfig.kling.model
       : configuredCredentials.includes(`image.${localProvider}.apiKey` as CreatorServicesCredentialField) && !!imageConfig[localProvider].model);
+  const configuredModel = localProvider === 'codex-native' ? '' : (imageConfig ?? defaultImageConfig)[localProvider].model;
+  const isLocalAiapImage = !official.official
+    && localProvider === 'openai'
+    && imageConfig !== null
+    && isAiapBaseUrl(imageConfig.openai.baseUrl);
+  const aiapFixedGptImage2 = !official.official
+    && imageConfig !== null
+    && isAiapFixedGptImage2(localProvider, imageConfig.openai.baseUrl, configuredModel);
+  const displayModel = localProvider === 'openai'
+    ? migrateOpenAiImageModel(configuredModel.trim() || 'gpt-image-2')
+    : configuredModel.trim();
   const localModel: GatewayModel | undefined = imageConfig ? {
-    id: localImageModelId, name: l('本地生图服务', 'Local image service'), modality: 'image', capabilities: [],
-    vendor: l('本地', 'Local'), status: localConfigured ? 'ready' : 'temporarily_unavailable'
+    id: localImageModelId,
+    name: isLocalAiapImage
+      ? `AIAP MaaS · ${displayModel}`
+      : l('本地生图服务', 'Local image service'),
+    modality: 'image',
+    capabilities: [],
+    vendor: isLocalAiapImage ? 'AIAP MaaS' : l('本地', 'Local'),
+    status: localConfigured ? 'ready' : 'temporarily_unavailable'
   } : undefined;
   const publicModels = publicCatalog?.models ?? [];
   const catalogModels = official.official ? official.models : [...(localModel ? [localModel] : []), ...publicModels];
@@ -154,11 +174,14 @@ export default function ImageGenerationWorkspace(props: {
   useEffect(() => {
     return () => { catalogRequest.current++; };
   }, [props.gatewayAccountService]);
-  const configuredModel = localProvider === 'codex-native' ? '' : (imageConfig ?? defaultImageConfig)[localProvider].model;
   const imageOptions = useMemo(() => official.official
     ? official.model?.imageOptions ?? {}
-    : localProvider === 'codex-native' ? undefined : imageModelOptions(localProvider, configuredModel),
-  [official.official, official.model, localProvider, configuredModel]);
+    : localProvider === 'codex-native'
+      ? undefined
+      : aiapFixedGptImage2
+        ? { aspectRatios: ['1:1'], qualities: ['low'] }
+        : imageModelOptions(localProvider, configuredModel),
+  [official.official, official.model, localProvider, configuredModel, aiapFixedGptImage2]);
   const activeQuality = official.official ? officialQuality : modelQuality;
   useEffect(() => {
     if (official.official) return;
@@ -175,7 +198,8 @@ export default function ImageGenerationWorkspace(props: {
     const nextRatio = imageOptions.aspectRatios?.includes(inheritedRatio) ? inheritedRatio : imageOptions.aspectRatios?.[0] ?? '';
     const nextResolution = imageOptions.resolutions?.includes(resolution) ? resolution : imageOptions.resolutions?.[0] ?? '';
     const nextQuality = imageOptions.qualities?.includes(inheritedQuality) ? inheritedQuality : imageOptions.qualities?.[0] ?? '';
-    const nextCount = Math.min(count, official.official ? official.model?.imageOptions?.maxImages ?? 4 : 4);
+    const nextCount = Math.min(count, aiapFixedGptImage2 ? 1 : official.official ? official.model?.imageOptions?.maxImages ?? 4 : 4);
+    if (aiapFixedGptImage2 && size !== '1024x1024') setSize('1024x1024');
     setAspectRatio(nextRatio); setResolution(nextResolution);
     if (official.official) setOfficialQuality(nextQuality); else setModelQuality(nextQuality);
     if (nextCount !== count) setCount(nextCount);
@@ -185,7 +209,7 @@ export default function ImageGenerationWorkspace(props: {
         { persist: session.job.id.startsWith('pending:') ? false : undefined, userEdited: false }
       );
     }
-  }, [imageOptions, official.taskRunning, official.official, aspectRatio, resolution, activeQuality, count, size, quality]);
+  }, [imageOptions, official.taskRunning, official.official, aspectRatio, resolution, activeQuality, count, size, quality, aiapFixedGptImage2]);
   const [referenceFile, setReferenceFile] = useState<File | null>(null);
   const [referencePreview, setReferencePreview] = useState('');
   const resultVersion = session?.job.state.resultVersion;
@@ -197,7 +221,11 @@ export default function ImageGenerationWorkspace(props: {
   const characterCount = useMemo(() => [...prompt.trim()].length, [prompt]);
   const selectedSize = imageOptions ? { value: resolution, zh: aspectRatio || l('默认', 'Default'), en: aspectRatio || l('默认', 'Default'), ratio: aspectRatio || l('默认', 'Default') } : sizes.find(item => item.value === size) ?? sizes[0]!;
   const selectedQuality = imageOptions ? { zh: imageQualityLabel(activeQuality, l) || l('默认', 'Default'), en: imageQualityLabel(activeQuality, l) || l('默认', 'Default') } : qualities.find(item => item.value === quality) ?? qualities[1]!;
-  const selectedProvider = official.official ? { zh: '官方服务', en: 'Official service' } : { zh: '本地生图服务', en: 'Local image service' };
+  const selectedProvider = official.official
+    ? { zh: '官方服务', en: 'Official service' }
+    : isLocalAiapImage
+      ? { zh: 'AIAP MaaS', en: 'AIAP MaaS' }
+      : { zh: '本地生图服务', en: 'Local image service' };
   const resultVersions = useMemo(
     () => createImageResultVersions(session?.job.artifacts ?? [], session?.state.resultSnapshots),
     [session?.job.artifacts, session?.state.resultSnapshots]
@@ -260,6 +288,7 @@ export default function ImageGenerationWorkspace(props: {
     ...(showsImageFormat ? [selectedSize.ratio] : []), String(count * outputBatchSize)].join(' · ');
   const supportsReferenceImage = (session === null || session.job.id.startsWith('pending:') || session.job.templateVersion >= 2)
     && (!official.official || official.model?.catalogSchema !== 2 || (official.model.capabilities.includes('edit') && (official.model.imageOptions?.maxReferences ?? 0) > 0));
+  const referenceSupported = !aiapFixedGptImage2;
   const activeReferenceArtifact = findArtifact(
     session?.job.artifacts ?? [],
     session?.state.referenceImageArtifactId,
@@ -509,6 +538,7 @@ export default function ImageGenerationWorkspace(props: {
   }
 
   function updateSize(value: ImageGenerationSize) {
+    if (aiapFixedGptImage2 && value !== '1024x1024') return;
     setSize(value);
     const nextRatio = imageSizeAspectRatio(value);
     if (imageOptions?.aspectRatios?.includes(nextRatio)) setAspectRatio(nextRatio);
@@ -525,13 +555,14 @@ export default function ImageGenerationWorkspace(props: {
   }
 
   function updateCount(value: number) {
-    if (!official.official && localProvider === 'codex-native' && value !== 1) return;
+    if (!official.official && (localProvider === 'codex-native' || aiapFixedGptImage2) && value !== 1) return;
     setCount(value);
     session?.updateDraft({ candidateCount: value });
     setError('');
   }
 
   function chooseReference(file: File | null) {
+    if (!referenceSupported) return;
     if (file !== null && (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type)
       || file.size === 0 || file.size > 20 * 1024 * 1024)) {
       setError(l('参考图必须是非空的 PNG、JPEG 或 WebP 图片，且不超过 20 MB。',
@@ -565,6 +596,10 @@ export default function ImageGenerationWorkspace(props: {
     }
     if (!official.official && !localConfigured) {
       setError(l('请先在设置中配置可用的本地生图服务。', 'Configure a ready local image service in Settings first.'));
+      return;
+    }
+    if (!referenceSupported && (referenceFile !== null || activeReferenceArtifact !== undefined)) {
+      setError(l('当前模型不支持参考图', 'The selected model does not support reference images'));
       return;
     }
     if (missingReference) {
@@ -654,11 +689,11 @@ export default function ImageGenerationWorkspace(props: {
       updatePrompt(l(samplePromptZh, samplePromptEn, samplePromptSv));
       return l('示例提示词已填入，可以继续设置画幅和质量。', 'The sample prompt is ready. Continue with format and quality.');
     }
-    if (/横向|横版|landscape|3:2/i.test(command)) {
+    if (!aiapFixedGptImage2 && /横向|横版|landscape|3:2/i.test(command)) {
       updateSize('1536x1024');
       return l('画幅已改为横向 3:2。', 'Format changed to landscape 3:2.');
     }
-    if (/竖向|竖版|portrait|2:3/i.test(command)) {
+    if (!aiapFixedGptImage2 && /竖向|竖版|portrait|2:3/i.test(command)) {
       updateSize('1024x1536');
       return l('画幅已改为竖向 2:3。', 'Format changed to portrait 2:3.');
     }
@@ -722,7 +757,7 @@ export default function ImageGenerationWorkspace(props: {
     id: 'count',
     label: l('生成数量', 'Number of images'),
     value: String(count),
-    options: (!official.official && localProvider === 'codex-native' ? [1] : [1, 2, 4]
+    options: (!official.official && (localProvider === 'codex-native' || aiapFixedGptImage2) ? [1] : [1, 2, 4]
       .filter(value => value <= (official.official ? official.model?.imageOptions?.maxImages ?? 4 : 4)))
       .map(value => ({
         value: String(value),
@@ -814,10 +849,11 @@ export default function ImageGenerationWorkspace(props: {
                 {!props.embedded ? <span>{l('文字生成图像', 'Text to image', 'Text till bild')}</span> : null}
               </div>
               {supportsReferenceImage ? (
-                <div className="image-generation-reference" data-loaded={Boolean(currentReferenceName)}>
-                  <label className="image-generation-reference-upload" title={currentReferenceName ? l('更换参考图', 'Replace reference') : l('添加参考图', 'Add reference image')}>
+                <div className="image-generation-reference" data-loaded={Boolean(currentReferenceName)} data-supported={referenceSupported}>
+                  <label className="image-generation-reference-upload" title={!referenceSupported ? l('当前模型不支持参考图', 'The selected model does not support reference images') : currentReferenceName ? l('更换参考图', 'Replace reference') : l('添加参考图', 'Add reference image')}>
                     <input
                       type="file"
+                      disabled={busy || !referenceSupported}
                       accept="image/png,image/jpeg,image/webp"
                       aria-label={l('上传图像生成参考图', 'Upload an image generation reference')}
                       onChange={event => {
@@ -829,10 +865,12 @@ export default function ImageGenerationWorkspace(props: {
                     <span className="image-generation-reference-thumbnail">
                       {referencePreview ? <img src={referencePreview} alt={l('图像生成参考图', 'Image generation reference')} /> : <ImagePlus size={24} strokeWidth={1.5} />}
                     </span>
-                    {!currentReferenceName ? <span className="image-generation-reference-copy">
+                    {!currentReferenceName || !referenceSupported ? <span className="image-generation-reference-copy">
                       <span><strong>{l('参考图', 'Reference', 'Referens')}</strong>
-                        <small>{l('选填', 'Optional')}</small></span>
-                      <small>{l('JPG、PNG、WebP，最大 20 MB', 'JPG, PNG, WebP, up to 20 MB', 'JPG, PNG, WebP, högst 20 MB')}</small>
+                        <small>{referenceSupported ? l('选填', 'Optional') : l('不支持', 'Unavailable')}</small></span>
+                      <small>{referenceSupported
+                        ? l('JPG、PNG、WebP，最大 20 MB', 'JPG, PNG, WebP, up to 20 MB', 'JPG, PNG, WebP, högst 20 MB')
+                        : l('当前模型不支持参考图', 'The selected model does not support reference images')}</small>
                     </span> : null}
                     <span className="image-generation-reference-count">{currentReferenceName ? 1 : 0}/1</span>
                   </label>

@@ -147,6 +147,38 @@ describe('KrillinTtsService', () => {
     expect(executeUtility).not.toHaveBeenCalled();
   });
 
+  it('lists the bundled Qwen3 voice catalog for OpenAI-compatible Qwen3 TTS models', async () => {
+    const root = await temporaryRoot();
+    const config = createDefaultCreatorServicesConfig();
+    config.tts.openai.baseUrl = 'https://api.aiapbot.com/v1';
+    config.tts.openai.model = 'lf/qwen3-tts-flash';
+    config.tts.openai.defaultVoiceId = 'Cherry';
+    const executeUtility = vi.fn();
+    const service = createKrillinTtsService({
+      resourceRoot: join(root, 'runtime'),
+      workRoot: join(root, 'work'),
+      configStore: createConfigStore(config),
+      executeUtility
+    });
+
+    const current = await service.listVoices('openai', 'lf/qwen3-tts-flash');
+    expect(current).toMatchObject({
+      provider: 'openai',
+      model: 'lf/qwen3-tts-flash'
+    });
+    expect(current.voices).toHaveLength(48);
+    expect(current.voices).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: 'Cherry', provider: 'openai', kind: 'builtin', recommended: true, supportedModels: ['lf/qwen3-tts-flash'] }),
+      expect.objectContaining({ id: 'Kiki', provider: 'openai', kind: 'builtin', supportedModels: ['lf/qwen3-tts-flash'] })
+    ]));
+
+    const initial = await service.listVoices('openai', 'lf/qwen3-tts-flash-2025-09-18');
+    expect(initial.voices).toHaveLength(11);
+    expect(initial.voices.map(voice => voice.id)).toContain('Cherry');
+    expect(initial.voices.map(voice => voice.id)).not.toContain('Kiki');
+    expect(executeUtility).not.toHaveBeenCalled();
+  });
+
   it('limits the first Qwen3 snapshot to voices supported by that model version', async () => {
     const root = await temporaryRoot();
     const config = createDefaultCreatorServicesConfig();

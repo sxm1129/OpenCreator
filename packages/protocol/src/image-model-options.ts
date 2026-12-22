@@ -10,6 +10,26 @@ const standardRatios = ['1:1', '3:2', '2:3', '4:3', '3:4', '4:5', '5:4', '16:9',
 const geminiRatios = [...standardRatios, '21:9'];
 const wideGeminiRatios = [...geminiRatios, '1:4', '4:1', '1:8', '8:1'];
 
+export function isAiapBaseUrl(baseUrl: string): boolean {
+  try {
+    const url = new URL(baseUrl.trim());
+    return (url.protocol === 'https:' || url.protocol === 'http:')
+      && url.hostname.toLowerCase().replace(/\.$/, '') === 'api.aiapbot.com';
+  } catch {
+    return false;
+  }
+}
+
+export function isAiapFixedGptImage2(
+  provider: ImageGenerationProvider,
+  baseUrl: string,
+  model: string
+): boolean {
+  return provider === 'openai'
+    && isAiapBaseUrl(baseUrl)
+    && migrateOpenAiImageModel(model).trim().toLowerCase() === 'lf/gpt-image-2';
+}
+
 export function isRetiredOpenAiImageModel(model: string): boolean {
   return /(?:^|\/)gpt-image-1(?:$|-)/i.test(model.trim());
 }

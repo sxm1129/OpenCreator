@@ -35,6 +35,46 @@ describe('creator image executor', () => {
     }
     expect(result.progress).toMatchObject({ status: 'succeeded', completed: 4, failed: 0, total: 4 });
   });
+
+  it('prevents AIAP MaaS lf/gpt-image-2 fan-out on default count and rejects explicit count > 1', async () => {
+    tempDir = await mkdtemp(join(tmpdir(), 'creator-image-aiap-'));
+    const config = createDefaultCreatorServicesConfig();
+    config.image.provider = 'openai';
+    config.image.openai.baseUrl = 'https://api.aiapbot.com/v1';
+    config.image.openai.apiKey = 'aiap-key';
+    config.image.openai.model = 'lf/gpt-image-1';
+    const generate = vi.fn(async () => ({
+      model: 'lf/gpt-image-2',
+      contents: [{ content: png('aiap-single'), mime: 'image/png' as const }]
+    }));
+    const executor = createImageExecutor({
+      configStore: { read: async () => config },
+      generate: generate as never
+    });
+
+    const defaultResult = await executor.run(stageInput({
+      provider: 'openai',
+      candidateCount: undefined,
+      size: '1024x1024',
+      quality: 'low'
+    }));
+    expect(generate).toHaveBeenCalledTimes(1);
+    expect(generate).toHaveBeenCalledWith(
+      expect.objectContaining({ provider: 'openai', count: 1 }),
+      config,
+      expect.objectContaining({ signal: expect.any(AbortSignal) })
+    );
+    expect(defaultResult.outputs).toHaveLength(1);
+
+    await expect(executor.run(stageInput({
+      provider: 'openai',
+      candidateCount: 2,
+      size: '1024x1024',
+      quality: 'low'
+    }))).rejects.toMatchObject({ code: 'unsupported_capability' });
+    expect(generate).toHaveBeenCalledTimes(1);
+  });
+
   it.each(['openai', 'codex-native'] as const)('rejects a missing required image before invoking %s', async provider => {
     const generate = vi.fn();
     const executor = createImageExecutor({ configStore: { read: async () => createDefaultCreatorServicesConfig() }, generate });
@@ -462,10 +502,22 @@ describe('creator image executor', () => {
 
 });
 function stageInput(
-  state: Record<string, string | number>,
+  state: Record<string, string | number | undefined>,
   jobPatch: Partial<CreatorJob> = {}
 ): CreatorExecutorInput {
   const createdAt = '2026-08-26T00:00:00.000Z';
+  const mergedState: Record<string, string | number> = {
+    prompt: 'A bright creative studio',
+    provider: 'openai',
+    size: '1024x1024',
+    quality: 'medium',
+    candidateCount: 1,
+    currentStage: 'generate'
+  };
+  for (const [key, value] of Object.entries(state)) {
+    if (value === undefined) delete mergedState[key];
+    else mergedState[key] = value;
+  }
   const job: CreatorJob = {
     id: 'image_job',
     projectId: 'project_1',
@@ -474,15 +526,7 @@ function stageInput(
     status: 'running',
     revision: 1,
     presetOrigin: null,
-    state: {
-      prompt: 'A bright creative studio',
-      provider: 'openai',
-      size: '1024x1024',
-      quality: 'medium',
-      candidateCount: 1,
-      currentStage: 'generate',
-      ...state
-    },
+    state: mergedState,
     agentThreadId: null,
     stages: [],
     artifacts: jobPatch.artifacts ?? [],

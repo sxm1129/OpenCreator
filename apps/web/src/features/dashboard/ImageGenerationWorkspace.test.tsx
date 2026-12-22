@@ -48,6 +48,90 @@ describe('ImageGenerationWorkspace', () => {
     expect(fixture.applyAction).not.toHaveBeenCalled();
   });
 
+  it('labels local AIAP lf/gpt-image-2, locks fixed parameters, and blocks reference images', async () => {
+    const fixture = createFixture();
+    const config = createDefaultCreatorServicesConfig();
+    config.image.provider = 'openai';
+    config.image.openai.baseUrl = 'https://api.aiapbot.com/v1';
+    config.image.openai.model = 'lf/gpt-image-2';
+    const refArtifact: CreatorArtifact = {
+      id: 'reference_artifact_aiap_img',
+      jobId: fixture.currentJob().id,
+      kind: 'reference_image',
+      version: 1,
+      status: 'completed',
+      path: '/tmp/reference.png',
+      scopeKey: null,
+      inputFingerprint: null,
+      sha256: null,
+      sourceArtifactIds: [],
+      metadata: { fileName: 'ref.png', size: 32, lastModified: 1, mimeType: 'image/png' },
+      createdAt: fixture.currentJob().createdAt
+    };
+    const job: CreatorJob = {
+      ...fixture.currentJob(),
+      artifacts: [refArtifact],
+      state: {
+        ...fixture.currentJob().state,
+        prompt: 'A minimalist desk lamp',
+        provider: 'openai',
+        providerSource: 'user',
+        size: '1536x1024',
+        quality: 'high',
+        candidateCount: 4,
+        referenceImageArtifactId: refArtifact.id
+      }
+    };
+    renderWorkspace(
+      fixture,
+      job,
+      { getConfig: async () => ({ config, configuredCredentials: ['image.openai.apiKey'] }) },
+      undefined,
+      'en-US'
+    );
+
+    await waitFor(() => expect(screen.getByRole('combobox', { name: 'Model' })).toHaveValue('AIAP MaaS · lf/gpt-image-2'));
+    const upload = screen.getByLabelText('Upload an image generation reference');
+    expect(upload).toBeDisabled();
+    const label = upload.closest('label');
+    expect(label?.parentElement).toHaveAttribute('data-supported', 'false');
+    expect(label).toHaveTextContent('Unavailable');
+    expect(label).toHaveTextContent('The selected model does not support reference images');
+    expect(label).not.toHaveTextContent('Optional');
+
+    const settings = openImageSettings('Image settings');
+    expect(within(within(settings).getByRole('radiogroup', { name: 'Image format' })).getAllByRole('radio').map(el => el.getAttribute('data-value'))).toEqual(['1:1']);
+    expect(within(settings).queryByRole('radiogroup', { name: 'Resolution' })).not.toBeInTheDocument();
+    expect(within(within(settings).getByRole('radiogroup', { name: 'Image quality' })).getAllByRole('radio').map(el => el.getAttribute('data-value'))).toEqual(['low']);
+    expect(within(within(settings).getByRole('radiogroup', { name: 'Number of images' })).getAllByRole('radio').map(el => el.getAttribute('data-value'))).toEqual(['1']);
+
+    const beforeSubmitMatches = screen.getAllByText('The selected model does not support reference images').length;
+    fireEvent.click(screen.getByRole('button', { name: 'Generate' }));
+    await waitFor(() => expect(screen.getAllByText('The selected model does not support reference images').length).toBeGreaterThan(beforeSubmitMatches));
+    expect(fixture.applyAction).not.toHaveBeenCalled();
+  });
+
+  it('treats retired AIAP lf/gpt-image-1 as fixed lf/gpt-image-2 in the UI', async () => {
+    const fixture = createFixture();
+    const config = createDefaultCreatorServicesConfig();
+    config.image.provider = 'openai';
+    config.image.openai.baseUrl = 'https://api.aiapbot.com/v1/';
+    config.image.openai.model = 'lf/gpt-image-1';
+    renderWorkspace(
+      fixture,
+      { ...fixture.currentJob(), state: { ...fixture.currentJob().state, prompt: 'A ceramic mug', provider: 'openai', providerSource: 'user' } },
+      { getConfig: async () => ({ config, configuredCredentials: ['image.openai.apiKey'] }) },
+      undefined,
+      'en-US'
+    );
+
+    await waitFor(() => expect(screen.getByRole('combobox', { name: 'Model' })).toHaveValue('AIAP MaaS · lf/gpt-image-2'));
+    expect(screen.getByLabelText('Upload an image generation reference')).toBeDisabled();
+    const settings = openImageSettings('Image settings');
+    expect(within(within(settings).getByRole('radiogroup', { name: 'Image format' })).getAllByRole('radio').map(el => el.getAttribute('data-value'))).toEqual(['1:1']);
+    expect(within(within(settings).getByRole('radiogroup', { name: 'Number of images' })).getAllByRole('radio').map(el => el.getAttribute('data-value'))).toEqual(['1']);
+  });
+
   it('submits the configured local Gemini model settings', async () => {
     const fixture = createFixture();
     const config = createDefaultCreatorServicesConfig();

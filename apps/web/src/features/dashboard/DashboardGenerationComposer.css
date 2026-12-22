@@ -637,29 +637,29 @@
   height: 96px;
 }
 
-.creator-tool-embedded .video-generation-composer:has(.video-generation-reference[data-supported="false"]) {
+.creator-tool-embedded :is(.video-generation-composer:has(.video-generation-reference[data-supported="false"]), .image-generation-composer:has(.image-generation-reference[data-supported="false"])) {
   height: auto;
   min-height: 248px;
   max-height: none;
 }
 
-.creator-tool-embedded .video-generation-composer:has(.video-generation-reference[data-supported="false"]) .video-generation-fields {
+.creator-tool-embedded :is(.video-generation-composer:has(.video-generation-reference[data-supported="false"]) .video-generation-fields, .image-generation-composer:has(.image-generation-reference[data-supported="false"]) .image-generation-fields) {
   height: auto;
   grid-template-rows: auto auto;
   overflow: visible;
 }
 
-.creator-tool-embedded .video-generation-composer:has(.video-generation-reference[data-supported="false"]) .video-generation-editor {
+.creator-tool-embedded :is(.video-generation-composer:has(.video-generation-reference[data-supported="false"]) .video-generation-editor, .image-generation-composer:has(.image-generation-reference[data-supported="false"]) .image-generation-editor) {
   min-height: 190px;
   overflow: visible;
 }
 
-.creator-tool-embedded .video-generation-composer:has(.video-generation-reference[data-supported="false"]) .video-generation-reference {
+.creator-tool-embedded :is(.video-generation-composer:has(.video-generation-reference[data-supported="false"]) .video-generation-reference, .image-generation-composer:has(.image-generation-reference[data-supported="false"]) .image-generation-reference) {
   height: auto;
   min-height: 96px;
 }
 
-.creator-tool-embedded .video-generation-composer:has(.video-generation-reference[data-supported="false"]) .video-generation-prompt-field textarea {
+.creator-tool-embedded :is(.video-generation-composer:has(.video-generation-reference[data-supported="false"]) .video-generation-prompt-field textarea, .image-generation-composer:has(.image-generation-reference[data-supported="false"]) .image-generation-prompt-field textarea) {
   min-height: 104px;
 }
 

@@ -184,10 +184,18 @@ export default function VideoGenerationWorkspace(props: {
   const [recoveryFailureStageId, setRecoveryFailureStageId] = useState<string>();
   const recoveryInFlight = useRef(false);
   const characterCount = useMemo(() => [...prompt.trim()].length, [prompt]);
-  const selectedProvider = usingOfficial ? { zh: '官方服务', en: 'Official service' } : { zh: '本地视频服务', en: 'Local video service' };
+  const isLocalAiap = !usingOfficial && provider === 'aiap';
+  const localVideoLabel = isLocalAiap
+    ? `AIAP MaaS · ${model.trim() || defaultVideoGenerationModels.aiap}`
+    : l('本地视频服务', 'Local video service', 'Lokal videotjänst');
+  const selectedProvider = usingOfficial
+    ? { zh: '官方服务', en: 'Official service' }
+    : isLocalAiap
+      ? { zh: 'AIAP MaaS', en: 'AIAP MaaS' }
+      : { zh: '本地视频服务', en: 'Local video service' };
   const localModel: GatewayModel | undefined = videoConfig ? {
-    id: localVideoModelId, name: l('本地视频服务', 'Local video service', 'Lokal videotjänst'),
-    vendor: l('本地', 'Local', 'Lokal'), modality: 'video', capabilities: [],
+    id: localVideoModelId, name: localVideoLabel,
+    vendor: isLocalAiap ? 'AIAP MaaS' : l('本地', 'Local', 'Lokal'), modality: 'video', capabilities: [],
     status: localConfigured ? 'ready' : 'temporarily_unavailable', durations: [...providerDurations[provider]]
   } : undefined;
   const publicModels = publicCatalog?.models ?? [];

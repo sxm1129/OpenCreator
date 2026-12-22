@@ -136,7 +136,7 @@
   transition: border-color 140ms ease, background-color 140ms ease;
 }
 
-.image-generation-reference:hover,
+.image-generation-reference:not([data-supported="false"]):hover,
 .image-generation-reference:focus-within {
   border-color: var(--accent);
   background: color-mix(in srgb, var(--accent) 5%, var(--surface));
@@ -219,11 +219,20 @@
   color: var(--subtle);
   font-size: 10px;
   line-height: 1.35;
+  overflow-wrap: anywhere;
 }
 
 .image-generation-reference-copy > small,
 .image-generation-reference-count {
   display: none;
+}
+
+.image-generation-reference[data-supported="false"] .image-generation-reference-upload {
+  cursor: not-allowed;
+}
+
+.image-generation-reference[data-supported="false"] .image-generation-reference-copy > small {
+  display: block;
 }
 
 .image-generation-reference-remove {

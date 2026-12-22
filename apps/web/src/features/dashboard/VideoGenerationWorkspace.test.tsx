@@ -1650,6 +1650,39 @@ describe('VideoGenerationWorkspace', () => {
     await waitFor(() => expect(screen.getAllByText(expectedError).length).toBeGreaterThan(beforeSubmitMatches));
   });
 
+  it('displays AIAP MaaS and the configured model name in the local video model picker', async () => {
+    const base = createVideoConfig();
+    const config = {
+      ...base,
+      video: {
+        ...base.video,
+        provider: 'aiap' as const,
+        aiap: { ...base.video.aiap, model: 'lf/minimax-h3-highspeed' }
+      }
+    };
+    const job = creatorJob({
+      state: {
+        prompt: 'A quiet lantern street',
+        provider: 'aiap',
+        model: 'lf/minimax-h3-highspeed',
+        size: '1280x720',
+        duration: 5,
+        referenceImageArtifactId: null,
+        currentStep: 0,
+        furthestStep: 0,
+        currentStage: null
+      }
+    });
+    renderWorkspace(job, {
+      language: 'en-US',
+      creatorServicesService: {
+        getConfig: async () => ({ config, configuredCredentials: ['video.aiap.apiKey'] })
+      }
+    });
+
+    await waitFor(() => expect(screen.getByRole('combobox', { name: 'Model' })).toHaveValue('AIAP MaaS · lf/minimax-h3-highspeed'));
+  });
+
   it('treats a local video provider with a blank baseUrl as not ready', async () => {
     const base = createVideoConfig();
     const config = {

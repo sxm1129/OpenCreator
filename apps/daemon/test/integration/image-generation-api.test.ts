@@ -482,6 +482,66 @@ describe('image generation API', () => {
     expect(missingConfig.statusCode).toBe(409);
     expect(missingConfig.json().error.code).toBe('IMAGE_GENERATION_CONFIG_REQUIRED');
   });
+
+  it('enforces AIAP MaaS lf/gpt-image-2 single-image 1024x1024 low-quality text-only contract', async () => {
+    const config = createDefaultCreatorServicesConfig();
+    config.image.provider = 'openai';
+    config.image.openai.baseUrl = 'https://api.aiapbot.com/v1';
+    config.image.openai.apiKey = 'aiap-key';
+    config.image.openai.model = 'lf/gpt-image-2';
+    const pngBase64 = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3, 4]).toString('base64');
+    const fetchImpl = vi.fn(async () => new Response(JSON.stringify({
+      data: [{ b64_json: pngBase64 }]
+    }), { status: 200, headers: { 'Content-Type': 'application/json' } })) as unknown as ReturnType<typeof vi.fn<typeof fetch>>;
+    await registerImageGenerationRoutes(server, createImageGenerationService({
+      dataDir,
+      configStore: createConfigStore(config),
+      fetchImpl
+    }));
+
+    await expect(generateImageContents({ prompt: 'A studio lamp', provider: 'openai', size: '1024x1024', quality: 'low', count: 2 }, config, { fetchImpl }))
+      .rejects.toMatchObject({ code: 'unsupported_capability' });
+    await expect(generateImageContents({ prompt: 'A studio lamp', provider: 'openai', size: '1536x1024', quality: 'low', count: 1 }, config, { fetchImpl }))
+      .rejects.toMatchObject({ code: 'unsupported_capability' });
+    await expect(generateImageContents({ prompt: 'A studio lamp', provider: 'openai', size: '1024x1024', quality: 'high', modelQuality: 'high', count: 1 }, config, { fetchImpl }))
+      .rejects.toMatchObject({ code: 'unsupported_capability' });
+    await expect(generateImageContents({
+      prompt: 'Edit this lamp',
+      provider: 'openai',
+      size: '1024x1024',
+      quality: 'low',
+      count: 1
+    }, config, {
+      fetchImpl,
+      referenceImages: [{ content: Buffer.from(pngBase64, 'base64'), mime: 'image/png' }]
+    }))
+      .rejects.toMatchObject({ code: 'unsupported_capability' });
+
+    const rejectedCount = await server.inject({
+      method: 'POST',
+      url: '/image-generation/results',
+      payload: { prompt: 'A studio lamp', provider: 'openai', size: '1024x1024', quality: 'low', count: 2 }
+    });
+    expect(rejectedCount.statusCode).toBe(502);
+    expect(rejectedCount.json().error.message).toMatch(/1 image/i);
+    expect(fetchImpl).not.toHaveBeenCalled();
+
+    const accepted = await server.inject({
+      method: 'POST',
+      url: '/image-generation/results',
+      payload: { prompt: 'A studio lamp', provider: 'openai', size: '1024x1024', quality: 'high', count: 1 }
+    });
+    expect(accepted.statusCode).toBe(201);
+    expect(fetchImpl).toHaveBeenCalledOnce();
+    expect(String(fetchImpl.mock.calls[0]?.[0])).toBe('https://api.aiapbot.com/v1/images/generations');
+    expect(JSON.parse(String(fetchImpl.mock.calls[0]?.[1]?.body))).toEqual({
+      model: 'lf/gpt-image-2',
+      prompt: 'A studio lamp',
+      size: '1024x1024',
+      quality: 'low',
+      n: 1
+    });
+  });
 });
 
 function createConfigStore(config: ReturnType<typeof createDefaultCreatorServicesConfig>): CreatorServicesConfigStore {

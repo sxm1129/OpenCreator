@@ -88,22 +88,25 @@ export function listBundledTtsVoices(
   provider: Exclude<CreatorTtsProvider, 'edge-tts'>,
   model: string
 ): CreatorTtsVoice[] | undefined {
+  const trimmedModel = model.trim();
+  const normalizedModel = trimmedModel.toLowerCase();
   if (provider === 'openai') {
+    const qwenDefinitions = qwen3VoiceDefinitions(normalizedModel.replace(/^[^/]+\//, ''));
+    if (qwenDefinitions !== undefined) {
+      return qwenDefinitions.map(voice => ({
+        ...voice,
+        provider: 'openai',
+        kind: 'builtin',
+        supportedModels: [trimmedModel]
+      }));
+    }
     return openAiVoices.map(voice => ({ ...voice }));
   }
   if (provider === 'volcengine') {
     return listVolcengineTtsVoices(model);
   }
   if (provider !== 'aliyun') return undefined;
-  const normalizedModel = model.trim().toLowerCase();
-  const definitions = normalizedModel === QWEN3_TTS_FLASH_2025_09_18
-    ? initialQwen3Voices
-    : (
-        normalizedModel === QWEN3_TTS_FLASH
-        || normalizedModel === QWEN3_TTS_FLASH_2025_11_27
-      )
-        ? currentQwen3Voices
-        : undefined;
+  const definitions = qwen3VoiceDefinitions(normalizedModel);
   if (definitions === undefined) return undefined;
   return definitions.map(voice => ({
     ...voice,
@@ -111,6 +114,12 @@ export function listBundledTtsVoices(
     kind: 'builtin',
     supportedModels: supportedModelsForVoice(voice.id)
   }));
+}
+
+function qwen3VoiceDefinitions(model: string): AliyunVoiceDefinition[] | undefined {
+  if (model === QWEN3_TTS_FLASH_2025_09_18) return initialQwen3Voices;
+  if (model === QWEN3_TTS_FLASH || model === QWEN3_TTS_FLASH_2025_11_27) return currentQwen3Voices;
+  return undefined;
 }
 
 function supportedModelsForVoice(voiceId: string): string[] {

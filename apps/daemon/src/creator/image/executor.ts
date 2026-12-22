@@ -5,7 +5,7 @@ import type {
   ImageGenerationQuality,
   ImageGenerationSize
 } from '@opencreator/protocol';
-import { imagePromptRequiresReference } from '@opencreator/protocol';
+import { imagePromptRequiresReference, isAiapFixedGptImage2 } from '@opencreator/protocol';
 import { readFile, rm, writeFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { gatewayCreatorBinding } from '../../gateway/creator-service-source.js';
@@ -100,6 +100,19 @@ export function createImageExecutor(input: {
         throw new CreatorExecutorError(
           'unsupported_capability',
           'Codex subscription image generation supports exactly one candidate per task'
+        );
+      }
+      const explicitCandidateCount = typeof stage.job.state.candidateCount === 'number'
+        ? Math.floor(stage.job.state.candidateCount)
+        : undefined;
+      if (
+        !gatewayCreatorBinding(config)
+        && isAiapFixedGptImage2(request.provider, config.image.openai.baseUrl, config.image.openai.model)
+        && ((explicitCandidateCount !== undefined && explicitCandidateCount > 1) || request.count !== 1)
+      ) {
+        throw new CreatorExecutorError(
+          'unsupported_capability',
+          'AIAP MaaS lf/gpt-image-2 only supports generating 1 image at a time'
         );
       }
 

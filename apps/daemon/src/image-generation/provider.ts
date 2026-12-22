@@ -4,7 +4,7 @@ import type {
   ImageGenerationAsset
 } from '@opencreator/protocol';
 import type { PublicErrorFacts } from '@opencreator/protocol';
-import { imageModelOptions, imageModelPixelSize, imageSizeAspectRatio, migrateOpenAiImageModel, publicErrorKindForCode, sanitizePublicErrorFacts } from '@opencreator/protocol';
+import { imageModelOptions, imageModelPixelSize, imageSizeAspectRatio, isAiapFixedGptImage2, migrateOpenAiImageModel, publicErrorKindForCode, sanitizePublicErrorFacts } from '@opencreator/protocol';
 import {
   LocalCodexProviderError,
   type LocalCodexProvider
@@ -227,7 +227,30 @@ async function generateOpenAiImages(
   const model = !official && request.provider !== 'jimeng' ? migrateOpenAiImageModel(configuredModel) : configuredModel;
   const binding = gatewayCreatorBinding(config);
   const canonical = official && binding?.catalog?.some(item => item.id === model && item.catalogSchema === 2);
-  const parameters = official ? undefined : manualImageParameters(request, request.provider === 'codex-native' ? 'openai' : request.provider, model);
+  const effectiveProvider = request.provider === 'codex-native' ? 'openai' : request.provider;
+  const aiapFixedGptImage2 = !official && isAiapFixedGptImage2(effectiveProvider, provider.baseUrl, model);
+  if (aiapFixedGptImage2) {
+    if (referenceImages.length > 0) {
+      throw new ImageGenerationProviderError('unsupported_capability', 'AIAP MaaS lf/gpt-image-2 does not support reference images');
+    }
+    if (request.count !== 1) {
+      throw new ImageGenerationProviderError('unsupported_capability', 'AIAP MaaS lf/gpt-image-2 only supports generating 1 image at a time');
+    }
+    if ((request.aspectRatio ? request.aspectRatio !== '1:1' : request.size !== '1024x1024') || request.resolution) {
+      throw new ImageGenerationProviderError('unsupported_capability', 'AIAP MaaS lf/gpt-image-2 only supports 1024x1024');
+    }
+    if (request.modelQuality && request.modelQuality !== 'low') {
+      throw new ImageGenerationProviderError('unsupported_capability', 'AIAP MaaS lf/gpt-image-2 only supports low quality');
+    }
+  }
+  const parameters = official
+    ? undefined
+    : manualImageParameters(
+        request,
+        effectiveProvider,
+        model,
+        aiapFixedGptImage2 ? { aspectRatios: ['1:1'], qualities: ['low'] } : undefined
+      );
   const size = canonical ? undefined : parameters?.size ?? request.size;
   const endpoint = openAiImageEndpoint(
     provider.baseUrl,
@@ -565,8 +588,13 @@ function missingConfig(provider: CreateImageGenerationRequest['provider']): neve
   );
 }
 
-function manualImageParameters(request: CreateImageGenerationRequest, provider: CreateImageGenerationRequest['provider'], model: string) {
-  const options = imageModelOptions(provider, model);
+function manualImageParameters(
+  request: CreateImageGenerationRequest,
+  provider: CreateImageGenerationRequest['provider'],
+  model: string,
+  optionsOverride?: ReturnType<typeof imageModelOptions>
+) {
+  const options = optionsOverride ?? imageModelOptions(provider, model);
   const select = (value: string | undefined, allowed: string[] | undefined, fallback?: string) => {
     if (value && !allowed?.includes(value)) {
       throw new ImageGenerationProviderError('unsupported_capability', `The ${model} image model does not support the selected image parameter`);
