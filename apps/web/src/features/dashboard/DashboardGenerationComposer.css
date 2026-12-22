@@ -637,6 +637,32 @@
   height: 96px;
 }
 
+.creator-tool-embedded .video-generation-composer:has(.video-generation-reference[data-supported="false"]) {
+  height: auto;
+  min-height: 248px;
+  max-height: none;
+}
+
+.creator-tool-embedded .video-generation-composer:has(.video-generation-reference[data-supported="false"]) .video-generation-fields {
+  height: auto;
+  grid-template-rows: auto auto;
+  overflow: visible;
+}
+
+.creator-tool-embedded .video-generation-composer:has(.video-generation-reference[data-supported="false"]) .video-generation-editor {
+  min-height: 190px;
+  overflow: visible;
+}
+
+.creator-tool-embedded .video-generation-composer:has(.video-generation-reference[data-supported="false"]) .video-generation-reference {
+  height: auto;
+  min-height: 96px;
+}
+
+.creator-tool-embedded .video-generation-composer:has(.video-generation-reference[data-supported="false"]) .video-generation-prompt-field textarea {
+  min-height: 104px;
+}
+
 .creator-tool-embedded .dashboard-translation-source {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
