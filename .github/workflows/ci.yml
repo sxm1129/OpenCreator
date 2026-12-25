@@ -140,6 +140,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - name: Prepare generated build inputs
         run: |
+          pnpm languages:check
           pnpm templates:ci
           pnpm --filter @opencreator/protocol build
           pnpm --filter @opencreator/config build

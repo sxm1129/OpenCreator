@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -77,6 +77,48 @@ describe('CreatorServicesConfigStore', () => {
     const config = createDefaultCreatorServicesConfig();
     config.transcription.aliyun.oss.endpoint = endpoint;
     expect(() => parseCreatorServicesConfig(config)).toThrow();
+  });
+
+  it.each([
+    'file:///etc/passwd',
+    'socks5://127.0.0.1:1080',
+    'http://127.0.0.1:7897/path',
+    'http://127.0.0.1:7897?query=1',
+    'http://127.0.0.1:7897#frag'
+  ])('rejects invalid network proxy URL in config schema: %s', proxy => {
+    const config = createDefaultCreatorServicesConfig();
+    config.proxy = proxy;
+    expect(() => parseCreatorServicesConfig(config)).toThrow();
+  });
+
+  it('trims valid proxy URLs on write while reading legacy socks5 proxies without lockout', async () => {
+    const valid = createDefaultCreatorServicesConfig();
+    valid.proxy = '  http://127.0.0.1:7897  ';
+    expect(parseCreatorServicesConfig(valid).proxy).toBe('http://127.0.0.1:7897');
+
+    const legacy = createDefaultCreatorServicesConfig();
+    legacy.proxy = 'socks5://127.0.0.1:1080';
+    const store = createCreatorServicesConfigStore({
+      getPassword: async () => JSON.stringify(legacy),
+      setPassword: async () => undefined,
+      deletePassword: async () => undefined
+    });
+    await expect(store.read()).resolves.toMatchObject({ proxy: 'socks5://127.0.0.1:1080' });
+    await expect(store.write(legacy)).rejects.toThrow();
+
+    root = mkdtempSync(join(tmpdir(), 'opencreator-legacy-proxy-'));
+    const configFile = join(root, 'config.toml');
+    const credentialsFile = join(root, 'credentials.json');
+    const openStore = createOpenCreatorCreatorServicesConfigStore({ configFile, credentialsFile });
+    const seeded = createDefaultCreatorServicesConfig();
+    seeded.proxy = 'http://127.0.0.1:7897';
+    await openStore.write(seeded);
+    writeFileSync(
+      configFile,
+      readFileSync(configFile, 'utf8').replace('http://127.0.0.1:7897', 'socks5://127.0.0.1:1080')
+    );
+    await expect(openStore.read()).resolves.toMatchObject({ proxy: 'socks5://127.0.0.1:1080' });
+    await expect(openStore.write(legacy)).rejects.toThrow();
   });
 
   let root: string | undefined;

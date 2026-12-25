@@ -136,6 +136,21 @@ const ttsConfigSchema = z.object({
   volcengine: volcengineTtsSchema.default(creatorServicesDefaults.tts.volcengine)
 }).strict();
 
+function isValidNetworkProxy(value: string): boolean {
+  const trimmed = value.trim();
+  if (!trimmed) return true;
+  try {
+    const url = new URL(trimmed);
+    return (url.protocol === 'http:' || url.protocol === 'https:')
+      && Boolean(url.hostname)
+      && !url.search
+      && !url.hash
+      && (url.pathname === '' || url.pathname === '/');
+  } catch {
+    return false;
+  }
+}
+
 export const creatorServicesConfigSchema = z.object({
   proxy: boundedString(2048),
   llm: llmConfigSchema,
@@ -201,7 +216,7 @@ export function createCreatorServicesConfigStore(
         return createDefaultCreatorServicesConfig();
       }
       try {
-        return parseCreatorServicesConfig(JSON.parse(serialized) as unknown);
+        return parseCreatorServicesConfig(JSON.parse(serialized) as unknown, { strictProxy: false });
       } catch {
         throw new CreatorServicesConfigStoreError('decode');
       }
@@ -245,7 +260,8 @@ export function createOpenCreatorCreatorServicesConfigStore(input: {
         );
       }
       const publicConfig = parseCreatorServicesConfig(
-        snapshot.document.creatorServices
+        snapshot.document.creatorServices,
+        { strictProxy: false }
       );
       const credentials = (
         await readOpenCreatorCredentials(input.credentialsFile)
@@ -310,8 +326,21 @@ export function createCreatorServicesConfigStoreWithTextModelFallback(
   };
 }
 
-export function parseCreatorServicesConfig(value: unknown): CreatorServicesConfig {
-  const config = creatorServicesConfigSchema.parse(value) as CreatorServicesConfig;
+const strictCreatorServicesConfigSchema = creatorServicesConfigSchema.extend({
+  proxy: boundedString(2048).transform(value => value.trim()).refine(
+    isValidNetworkProxy,
+    'Proxy must be empty or an http(s) origin URL'
+  )
+});
+
+export function parseCreatorServicesConfig(
+  value: unknown,
+  options: { strictProxy?: boolean } = {}
+): CreatorServicesConfig {
+  const schema = options.strictProxy === false
+    ? creatorServicesConfigSchema
+    : strictCreatorServicesConfigSchema;
+  const config = schema.parse(value) as CreatorServicesConfig;
   config.video.veo.model = defaultVideoGenerationModels.veo;
   return config;
 }
@@ -368,7 +397,7 @@ function applyCreatorServiceCredentials(
     const value = migrated[path];
     if (value !== undefined) writePath(merged, path, value);
   }
-  return parseCreatorServicesConfig(merged);
+  return parseCreatorServicesConfig(merged, { strictProxy: false });
 }
 
 function migrateVolcengineTtsCredentials(

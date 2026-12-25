@@ -19,6 +19,34 @@ const MAX_SOURCE_CHARS = 50_000;
 const MAX_REDIRECTS = 5;
 const MAX_YT_DLP_STDOUT_BYTES = 16 * 1024 * 1024;
 const MAX_YT_DLP_STDERR_BYTES = 64 * 1024;
+const ALLOWED_SOCKS_PROXY_PROTOCOLS = new Set(['socks4:', 'socks4a:', 'socks5:', 'socks5h:']);
+
+function validateProxyConfig(proxy: string): {
+  trimmedProxy: string;
+  useValidatingProxy: boolean;
+  isSocks: boolean;
+} {
+  const trimmedProxy = proxy.trim();
+  if (!trimmedProxy) {
+    return { trimmedProxy: '', useValidatingProxy: true, isSocks: false };
+  }
+  let parsedProxy: URL;
+  try {
+    parsedProxy = new URL(trimmedProxy);
+  } catch {
+    throw new CreatorExecutorError('creator_source_unavailable', 'Invalid proxy URL');
+  }
+  if (parsedProxy.protocol === 'http:' || parsedProxy.protocol === 'https:') {
+    return { trimmedProxy, useValidatingProxy: true, isSocks: false };
+  }
+  if (ALLOWED_SOCKS_PROXY_PROTOCOLS.has(parsedProxy.protocol)) {
+    return { trimmedProxy, useValidatingProxy: false, isSocks: true };
+  }
+  throw new CreatorExecutorError(
+    'creator_source_unavailable',
+    `Unsupported proxy protocol: ${parsedProxy.protocol}`
+  );
+}
 const require = createRequire(import.meta.url);
 let pdfParser: ((buffer: Buffer) => Promise<{ text: string }>) | undefined;
 
@@ -306,19 +334,7 @@ export async function runYtDlp(
     throw new CreatorExecutorError('creator_source_unavailable', `Unsupported video URL protocol: ${parsed.protocol}`);
   }
   const safeUrl = parsed.toString();
-  const trimmedProxy = proxy.trim();
-  let useValidatingProxy = true;
-  if (trimmedProxy) {
-    let parsedProxy: URL;
-    try {
-      parsedProxy = new URL(trimmedProxy);
-    } catch {
-      throw new CreatorExecutorError('creator_source_unavailable', 'Invalid proxy URL');
-    }
-    if (parsedProxy.protocol !== 'http:' && parsedProxy.protocol !== 'https:') {
-      useValidatingProxy = false;
-    }
-  }
+  const { trimmedProxy, useValidatingProxy, isSocks } = validateProxyConfig(proxy);
   const proxyServer = useValidatingProxy
     ? await startValidatingHttpProxy({
         ...(trimmedProxy ? { upstreamProxy: trimmedProxy } : {}),
@@ -329,9 +345,8 @@ export async function runYtDlp(
   const childEnv: NodeJS.ProcessEnv = {
     ...process.env,
     ...runtime.env,
-    ...(proxyServer === undefined
-      ? {}
-      : {
+    ...(proxyServer !== undefined
+      ? {
           HTTP_PROXY: proxyServer.proxyUrl,
           HTTPS_PROXY: proxyServer.proxyUrl,
           http_proxy: proxyServer.proxyUrl,
@@ -340,7 +355,10 @@ export async function runYtDlp(
           all_proxy: '',
           NO_PROXY: '',
           no_proxy: ''
-        })
+        }
+      : isSocks
+        ? { NO_PROXY: '', no_proxy: '' }
+        : {})
   };
   try {
     return await new Promise((resolve, reject) => {

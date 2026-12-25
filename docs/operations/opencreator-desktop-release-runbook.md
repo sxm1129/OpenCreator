@@ -232,10 +232,39 @@ Electron Main 当前通过 `apps/desktop/src/main/desktop-network.ts` 使用 `el
 
 ## 9. 回滚
 
-1. 停止分发有问题的更新元数据。
-2. 恢复上一版本安装包、YAML 和 blockmap。
-3. 不删除用户 `userData`。
-4. 不降级或覆盖用户 `CODEX_HOME`。
-5. 若数据库 schema 不支持降级，保留当前数据目录备份并发布前向修复版本。
+发生严重回归、签名异常或自动更新异常时，按以下顺序回滚：
+
+1. **冻结有问题版本的自动更新分发**：先核对上一稳定 tag 与当前 Release 附件列表，不要删除历史 Release 或改动已发布安装包字节。
+   ```bash
+   gh release view v<bad-version> --json tagName,assets
+   gh release view v<prev-good-version> --json tagName,assets
+   ```
+2. **恢复更新元数据与校验清单**（在 GitHub Releases 页面将 `v<bad-version>` 标记为 pre-release，并将 `v<prev-good-version>` 重新设为 latest，是最快的紧急止血手段；仅当 `master` 已精确回退到与 `v<prev-good-version>` 相同的 `apps/desktop/package.json` 版本及 `buildInputDigest`、且候选产物仍在 90 天保留期内时，才可运行 `target=publish` 重发元数据）：
+   ```bash
+   # 仅在 master 版本号与 buildInputDigest 均与 v<prev-good-version> 一致、且 90 天候选产物未过期时执行
+   gh workflow run desktop-release.yml --ref master -f target=publish -f release_tag=v<prev-good-version>
+   # 若需紧急人工恢复或核对元数据，下载上一稳定版本的 latest*.yml 与 SHA256SUMS.txt 并实际执行 SHA-256 校验
+   gh release download v<prev-good-version> -p "latest*.yml" -p "SHA256SUMS.txt" -D /tmp/oc-rollback
+   (cd /tmp/oc-rollback && grep -E "  latest.*\.yml$" SHA256SUMS.txt | shasum -a 256 -c -)
+   # Linux 可改用 sha256sum -c -；如需校验安装包本身，需同时下载对应安装包并核对其 SHA256SUMS.txt 条目或 Release assets[].digest
+   ```
+   若已发布过更高版本且无法满足 `target=publish` 的同指纹前置条件，保持 `v<bad-version>` 为 pre-release、`v<prev-good-version>` 为 latest，并从 `master` 发布新的前向修复版本（fix-forward tag）。
+3. **保留并备份用户数据**：严禁删除用户 `userData`、严禁降级或覆盖用户 `CODEX_HOME`。数据库文件为 `app.sqlite`（启用了 `WAL` 模式）。回滚或排查前优先完全退出 Desktop 与 Daemon，使用 SQLite 在线备份命令生成一致性副本并校验完整性：
+   ```bash
+   # macOS 示例（冷文件复制时须连同 app.sqlite-wal / app.sqlite-shm 一并备份）
+   sqlite3 ~/.opencreator/data/app.sqlite ".backup '/tmp/app.sqlite.bak'"
+   sqlite3 /tmp/app.sqlite.bak "PRAGMA integrity_check;"
+   ```
+   ```powershell
+   # Windows PowerShell 示例（退出 Desktop 与 Daemon 后冷备份 app.sqlite 及其 WAL/SHM）
+   $dataDir = "$env:USERPROFILE\.opencreator\data"
+   New-Item -ItemType Directory -Force -Path "$env:TEMP\oc-backup" | Out-Null
+   Copy-Item "$dataDir\app.sqlite*" -Destination "$env:TEMP\oc-backup\" -Force
+   ```
+4. **处理 schema 不兼容**：若问题版本已执行不可逆 SQLite migration，不得强行用旧版客户端写入新 schema 数据；保留 `/tmp/app.sqlite.bak`（或 `$env:TEMP\oc-backup\`）与当前 `~/.opencreator/data` 目录，优先发布前向修复版本（fix-forward）。
+5. **回滚后验证清单**：
+   - 安装 `v<prev-good-version>` 后确认冷启动、Codex 检测、默认项目与历史会话读取正常。
+   - 确认自动更新检查不再提示 `v<bad-version>`。
+   - 确认 `~/.opencreator/logs/desktop-main.log` 与诊断包无 Token 泄露及连续崩溃。
 
 环境缺失导致无法完成的签名、公证、干净机、Windows 和真实升级验证，必须在最终验收报告中标记为 `BLOCKED_ENV` 或 `NOT_RUN`，不能记为 `PASS`。

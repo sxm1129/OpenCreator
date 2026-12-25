@@ -254,4 +254,32 @@ describe('SubtitleTimeline playback controls', () => {
       cleanup();
     }
   });
+
+  it('bounds waveform downloads to 128 MiB and cancels oversized responses', async () => {
+    const cancel = vi.fn(async () => undefined);
+    vi.stubGlobal('fetch', vi.fn(async () => ({
+      ok: true,
+      headers: new Headers({ 'content-length': String(129 * 1024 * 1024) }),
+      body: { cancel, getReader: vi.fn() }
+    })));
+    render(
+      <LanguageProvider initialPreference="zh-CN">
+        <SubtitleTimeline
+          cues={[]}
+          src="blob:oversized"
+          currentTime={0}
+          duration={20}
+          playing={false}
+          readOnly
+          onSelect={vi.fn()}
+          onSeek={vi.fn()}
+          onTogglePlay={vi.fn()}
+          onPlaybackChange={vi.fn()}
+          onChange={vi.fn()}
+        />
+      </LanguageProvider>
+    );
+    expect(await screen.findByText('无法生成此媒体的波形，仍可调整字幕时间。')).toBeVisible();
+    expect(cancel).toHaveBeenCalledOnce();
+  });
 });

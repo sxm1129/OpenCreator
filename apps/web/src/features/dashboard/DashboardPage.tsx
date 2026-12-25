@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { CreatorJob, CreatorJson, GatewayAccountState, OpenCreatorIssue } from '@opencreator/protocol';
 import { OfficialModelMemoryContext, OfficialServicesContext } from './official-services.js';
 import DashboardGenerationAccess from './DashboardGenerationAccess.js';
@@ -24,9 +24,9 @@ import {
   type LucideIcon
 } from 'lucide-react';
 import './dashboard.css';
-import AutoClipWorkspace from './AutoClipWorkspace.js';
-import CoverGeneratorWorkspace from './CoverGeneratorWorkspace.js';
-import DigitalAvatarWorkspace from './DigitalAvatarWorkspace.js';
+const AutoClipWorkspace = lazy(() => import('./AutoClipWorkspace.js'));
+const CoverGeneratorWorkspace = lazy(() => import('./CoverGeneratorWorkspace.js'));
+const DigitalAvatarWorkspace = lazy(() => import('./DigitalAvatarWorkspace.js'));
 import DashboardGenerationComposer, {
   dashboardGenerationGroup,
   dashboardGenerationWorkspace,
@@ -39,16 +39,16 @@ import DashboardVideoDownloadCover from './DashboardVideoDownloadCover.js';
 import type { GenerationHistoryType, PendingDownloadProbe } from './DashboardGenerationHistory.js';
 import { generationHistoryTypeForWorkspace } from './generation-history-type.js';
 import DashboardGenerationSession from './DashboardGenerationSession.js';
-import ImageGenerationWorkspace from './ImageGenerationWorkspace.js';
-import ShortVideoScriptWorkspace from './ShortVideoScriptWorkspace.js';
-import SmartDubbingWorkspace from './SmartDubbingWorkspace.js';
-import TranscriptionWorkspace from './TranscriptionWorkspace.js';
-import XiaohongshuPostWorkspace from './XiaohongshuPostWorkspace.js';
-import WechatArticleWorkspace from './WechatArticleWorkspace.js';
-import StickmanVideoWorkspace from './StickmanVideoWorkspace.js';
-import VideoDownloadBatchWorkspace from './VideoDownloadBatchWorkspace.js';
+const ImageGenerationWorkspace = lazy(() => import('./ImageGenerationWorkspace.js'));
+const ShortVideoScriptWorkspace = lazy(() => import('./ShortVideoScriptWorkspace.js'));
+const SmartDubbingWorkspace = lazy(() => import('./SmartDubbingWorkspace.js'));
+const TranscriptionWorkspace = lazy(() => import('./TranscriptionWorkspace.js'));
+const XiaohongshuPostWorkspace = lazy(() => import('./XiaohongshuPostWorkspace.js'));
+const WechatArticleWorkspace = lazy(() => import('./WechatArticleWorkspace.js'));
+const StickmanVideoWorkspace = lazy(() => import('./StickmanVideoWorkspace.js'));
+const VideoDownloadBatchWorkspace = lazy(() => import('./VideoDownloadBatchWorkspace.js'));
 import VideoTranslationWorkspace, { resultVersionsFromArtifacts } from './VideoTranslationWorkspace.js';
-import VideoGenerationWorkspace from './VideoGenerationWorkspace.js';
+const VideoGenerationWorkspace = lazy(() => import('./VideoGenerationWorkspace.js'));
 import type { CreatorWebService } from '../../services/creator-service.js';
 import { ApiClientError } from '../../runtime/errors.js';
 import { createCreatorSnapshotSubscription, type CreatorConnectionState } from '../../runtime/creator-sse.js';
@@ -500,6 +500,12 @@ export default function DashboardPage(props: {
     props.onWorkspaceNavigate?.(workspace, job.id, { replace: true });
   };
 
+  const workspaceLoadingFallback = (
+    <div className="dashboard-workspace-loading" role="status">
+      {l('正在加载工作区…', 'Loading workspace…', 'Läser in arbetsyta…')}
+    </div>
+  );
+
   const renderCreatorWorkspace = (
     workspace: CreatorRuntimeWorkspace,
     content: ReactNode,
@@ -536,7 +542,11 @@ export default function DashboardPage(props: {
             service: { getState: props.gatewayAccountService.getState, rememberTaskModel: props.gatewayAccountService.rememberTaskModel },
             onStateChange: props.onGatewayStateChange
           } : null}>
-            <OfficialServicesContext.Provider value={props.gatewayState}>{content}</OfficialServicesContext.Provider>
+            <OfficialServicesContext.Provider value={props.gatewayState}>
+              <Suspense fallback={workspaceLoadingFallback}>
+                {content}
+              </Suspense>
+            </OfficialServicesContext.Provider>
           </OfficialModelMemoryContext.Provider>
         </DashboardGenerationAccess>
       </CreatorWorkspaceSession>
@@ -855,10 +865,12 @@ export default function DashboardPage(props: {
 
   if (activeWorkspace === 'digital-avatar') {
     return (
-      <DigitalAvatarWorkspace
-        promptHint={activePromptHint}
-        onBack={closeWorkspace}
-      />
+      <Suspense fallback={workspaceLoadingFallback}>
+        <DigitalAvatarWorkspace
+          promptHint={activePromptHint}
+          onBack={closeWorkspace}
+        />
+      </Suspense>
     );
   }
 

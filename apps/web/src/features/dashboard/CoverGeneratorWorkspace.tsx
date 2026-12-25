@@ -1776,8 +1776,10 @@ function readPositiveInteger(value: CreatorJson | undefined): number | undefined
 
 function isYoutubeUrl(value: string): boolean {
   try {
-    const host = new URL(value.trim()).hostname.toLowerCase();
-    return host === 'youtu.be' || host.endsWith('youtube.com');
+    const parsed = new URL(value.trim());
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false;
+    const host = parsed.hostname.toLowerCase().replace(/\.+$/, '');
+    return host === 'youtu.be' || host === 'youtube.com' || host.endsWith('.youtube.com');
   } catch {
     return false;
   }

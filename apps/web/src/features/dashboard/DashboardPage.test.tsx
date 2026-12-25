@@ -871,7 +871,7 @@ describe('DashboardPage', () => {
       gatewayAccountService={{ getState: vi.fn(async () => gatewayState) } as unknown as ComponentProps<typeof DashboardPageView>['gatewayAccountService']}
     />);
 
-    fireEvent.change(screen.getByRole('textbox', { name: '提示词' }), { target: { value: '需要登录后生成的画面' } });
+    fireEvent.change(await screen.findByRole('textbox', { name: '提示词' }), { target: { value: '需要登录后生成的画面' } });
     fireEvent.click(screen.getByRole('button', { name: '开始生成' }));
 
     const dialog = await screen.findByRole('dialog', { name: '登录后继续创作' });
@@ -935,7 +935,7 @@ describe('DashboardPage', () => {
     const common = { onSelectPrompt: vi.fn(), workspace: 'image-generation' as const, creatorService,
       creatorServicesService: configuredImageService(), gatewayAccountService, onGatewayStateChange: vi.fn() };
     const view = render(<DashboardPage {...common} gatewayState={signedOut} />);
-    fireEvent.change(screen.getByRole('textbox', { name: '提示词' }), { target: { value: '保留这段提示词' } });
+    fireEvent.change(await screen.findByRole('textbox', { name: '提示词' }), { target: { value: '保留这段提示词' } });
     const selector = screen.getByRole('combobox', { name: '模型' });
     fireEvent.click(selector);
     await waitFor(() => expect(gatewayAccountService.getImageCatalog).toHaveBeenCalled());
@@ -1050,7 +1050,7 @@ describe('DashboardPage', () => {
     ['smart-dubbing', '文本转语音', '文本转语音', ['音频转录', '文本转语音'], undefined],
     ['short-video-script', '短视频脚本生成', '短视频脚本生成', ['短视频脚本生成'], undefined],
     ['transcription', '音频转录', '视频转录', ['音频转录', '文本转语音'], 'audio-transcription']
-  ] as const)('opens %s with only its creation-mode tabs and no default Agent', (workspace, tab, form, tabs, requestedMode) => {
+  ] as const)('opens %s with only its creation-mode tabs and no default Agent', async (workspace, tab, form, tabs, requestedMode) => {
     const onWorkspaceModeChange = vi.fn();
     if (requestedMode !== undefined) {
       window.sessionStorage.setItem('opencreator.dashboard-generation-mode', requestedMode);
@@ -1063,7 +1063,7 @@ describe('DashboardPage', () => {
       />
     );
 
-    expect(screen.getByRole('tab', { name: tab })).toHaveAttribute('aria-selected', 'true');
+    expect(await screen.findByRole('tab', { name: tab })).toHaveAttribute('aria-selected', 'true');
     expect(screen.getAllByRole('tab').map(item => item.textContent)).toEqual(tabs);
     expect(screen.getByRole('form', { name: form })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: '返回' })).not.toBeInTheDocument();
@@ -3644,11 +3644,11 @@ describe('DashboardPage', () => {
     expect(openArtifact).toHaveBeenCalledWith(job.id, 'generated_video_v1');
   });
 
-  it('builds and confirms a digital avatar production plan from a direct workspace', () => {
+  it('builds and confirms a digital avatar production plan from a direct workspace', async () => {
     const onSelectPrompt = vi.fn();
     render(<DashboardPage onSelectPrompt={onSelectPrompt} workspace="digital-avatar" />);
 
-    expect(screen.getByRole('heading', { name: '数字人口播' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: '数字人口播' })).toBeInTheDocument();
     expect(screen.getByRole('img', { name: '数字人口播画面预览' }).querySelector('img'))
       .toHaveAttribute('src', '/dashboard/templates/digital-presenter.jpg');
 

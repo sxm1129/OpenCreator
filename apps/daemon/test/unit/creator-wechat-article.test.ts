@@ -638,6 +638,16 @@ describe('wechat article creator template', () => {
     )).rejects.toMatchObject({ code: 'creator_source_unavailable' });
 
     await expect(runYtDlp(
+      { version: 'test', executable: process.execPath, prefixArgs: [captureScript], env: {} },
+      'https://example.com/watch?v=1',
+      'file:///etc/passwd',
+      new AbortController().signal
+    )).rejects.toMatchObject({
+      code: 'creator_source_unavailable',
+      message: expect.stringMatching(/Unsupported proxy protocol/i)
+    });
+
+    await expect(runYtDlp(
       { version: 'test', executable: process.execPath, prefixArgs: [floodScript], env: {} },
       'https://example.com/watch?v=2',
       '',

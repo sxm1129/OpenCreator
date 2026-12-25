@@ -680,6 +680,21 @@ describe('CoverGeneratorWorkspace', () => {
       .toHaveTextContent('视频解析失败，yt-dlp 可能需要更新');
     expect(within(screen.getByRole('complementary', { name: 'OpenCreator' })).getByRole('button', { name: '检查 yt-dlp 更新' })).toBeVisible();
   });
+
+  it('rejects lookalike or non-http(s) YouTube URLs on the client', () => {
+    const fixture = createFixture();
+    renderWorkspace(fixture);
+    const workspace = screen.getByRole('region', { name: '封面生成 操作区' });
+    const input = within(workspace).getByPlaceholderText(
+      '分析视频内容并参考 YouTube 原封面生成'
+    );
+    for (const badUrl of ['https://evilyoutube.com/watch?v=1', 'javascript://youtube.com/%0aalert(1)']) {
+      fireEvent.change(input, { target: { value: badUrl } });
+      fireEvent.click(within(workspace).getByRole('button', { name: '继续' }));
+      expect(within(workspace).getByRole('alert'))
+        .toHaveTextContent('请填写封面内容要求或有效的 YouTube 链接');
+    }
+  });
 });
 
 function renderWorkspace(

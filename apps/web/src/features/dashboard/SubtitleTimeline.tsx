@@ -6,8 +6,8 @@ import type { SubtitleCue } from './VideoTranslationResultWorkspace.js';
 import { DubbingRatio, dubbingRatioTone, dubbingTakeRatio, formatDubbingRatio, matchesDubbingWindow } from './TimelineDubbing.js';
 import { mergeSubtitle, retimeSubtitle, splitSubtitle, subtitleCueShortTime, subtitleSeconds, subtitleTimestamp, waveformPeaks } from './subtitle-editing.js';
 
-// Keep waveform decoding bounded while allowing normal high-bitrate videos.
-const MAX_WAVEFORM_BYTES = 256 * 1024 * 1024;
+// Keep waveform decoding bounded (128 MiB max) while allowing normal high-bitrate videos.
+const MAX_WAVEFORM_BYTES = 128 * 1024 * 1024;
 
 function waveformSvgPath(peaks: number[]) {
   const sortedPeaks = peaks.filter(Number.isFinite).sort((left, right) => left - right);
@@ -36,9 +36,13 @@ function useWaveform(src: string | undefined, duration: number) {
     setResult({ src, peaks: [], duration: 0, status: 'loading' });
     void (async () => {
       const response = await fetch(src, { signal: controller.signal });
-      if (!response.ok || Number(response.headers.get('content-length')) > MAX_WAVEFORM_BYTES || !response.body) throw new Error('Waveform input unavailable');
+      const contentLength = Number(response.headers.get('content-length'));
+      if (!response.ok || (Number.isFinite(contentLength) && contentLength > MAX_WAVEFORM_BYTES) || !response.body) {
+        await response.body?.cancel().catch(() => {});
+        throw new Error('Waveform input unavailable');
+      }
       const reader = response.body.getReader();
-      const chunks: Uint8Array[] = [];
+      const chunks: Array<Uint8Array | undefined> = [];
       let size = 0;
       try {
         while (true) {
@@ -49,10 +53,19 @@ function useWaveform(src: string | undefined, duration: number) {
           chunks.push(value);
         }
       } finally { await reader.cancel().catch(() => {}); }
-      if (controller.signal.aborted) return;
+      if (controller.signal.aborted) {
+        chunks.length = 0;
+        return;
+      }
       const bytes = new Uint8Array(size);
       let offset = 0;
-      for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.length; }
+      for (let i = 0; i < chunks.length; i += 1) {
+        const chunk = chunks[i]!;
+        bytes.set(chunk, offset);
+        offset += chunk.length;
+        chunks[i] = undefined;
+      }
+      chunks.length = 0;
       // Decode at a low sample rate: the waveform needs amplitude, not playback-quality PCM.
       const context = new OfflineAudioContext(1, 1, 8000);
       const audio = await context.decodeAudioData(bytes.buffer);

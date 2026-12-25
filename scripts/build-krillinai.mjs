@@ -59,6 +59,7 @@ if (!existsSync(join(sourceRoot, 'go.mod'))) {
 
 if (runTests) {
   prepareGoModules(nativeGoEnvironment());
+  runGo(['vet', './...'], nativeGoEnvironment());
   runGo(['test', './...'], nativeGoEnvironment());
 }
 if (testOnly) {
