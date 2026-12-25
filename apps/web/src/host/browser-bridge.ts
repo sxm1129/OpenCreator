@@ -55,7 +55,10 @@ export const browserBridge: HostBridge = {
     tab.opener = null;
     tab.name = 'opencreator-billing';
     return {
-      navigate(url: string) { if (tab.closed) throw new Error('The new tab was closed'); tab.location.replace(url); },
+      navigate(url: string) {
+        if (tab.closed) throw new Error('The new tab was closed');
+        tab.location.replace(assertHttpsExternalUrl(url));
+      },
       close() { tab.close(); }
     };
   },
@@ -92,7 +95,7 @@ export const browserBridge: HostBridge = {
     );
   },
   async openExternal(url: string): Promise<void> {
-    window.open(url, '_blank', 'noopener,noreferrer');
+    window.open(assertHttpsExternalUrl(url), '_blank', 'noopener,noreferrer');
   },
   async revealPath(_path: string): Promise<HostBridgeResult> {
     return { ok: false, code: 'UNSUPPORTED', message: 'Revealing paths in the system file manager is unavailable in the browser' };
@@ -119,6 +122,19 @@ export const browserBridge: HostBridge = {
     };
   }
 };
+
+function assertHttpsExternalUrl(url: string): string {
+  const parsed = new URL(url);
+  if (parsed.protocol === 'https:') {
+    return parsed.toString();
+  }
+  const hostname = parsed.hostname.toLowerCase();
+  const isLoopback = hostname === '127.0.0.1' || hostname === 'localhost' || hostname === '[::1]';
+  if (parsed.protocol === 'http:' && isLoopback && !parsed.username && !parsed.password) {
+    return parsed.toString();
+  }
+  throw new Error('Only HTTPS or loopback HTTP links are allowed');
+}
 
 async function readSameOriginRuntimeConfig(): Promise<ConnectionConfig | null> {
   try {

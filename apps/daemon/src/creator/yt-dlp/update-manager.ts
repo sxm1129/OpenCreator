@@ -470,16 +470,23 @@ async function fetchWithLimit(input: {
     if (!isRedirect(response.status) || location === null) {
       const declaredSize = Number(response.headers.get('content-length'));
       if (Number.isFinite(declaredSize) && declaredSize > input.maxBytes) {
+        await response.body?.cancel().catch(() => undefined);
         throw new Error('response is too large');
       }
       const body = Buffer.from(await response.arrayBuffer());
       if (body.length > input.maxBytes) throw new Error('response is too large');
       return { ok: response.ok, status: response.status, body };
     }
+    await response.body?.cancel().catch(() => undefined);
     if (redirectCount >= MAX_REDIRECTS) {
       throw new Error('yt-dlp update redirected too many times');
     }
-    const redirected = new URL(location, endpoint);
+    let redirected: URL;
+    try {
+      redirected = new URL(location, endpoint);
+    } catch {
+      throw new Error('yt-dlp update returned an invalid redirect URL');
+    }
     if (
       redirected.protocol !== 'https:'
       || !TRUSTED_REDIRECT_HOSTS.has(redirected.hostname)

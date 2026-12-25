@@ -1,5 +1,12 @@
 import { basename, dirname, join } from 'node:path';
 
+export function resolveDesktopDevelopmentMode(
+  isPackaged: boolean,
+  _devEnv?: string
+): boolean {
+  return !isPackaged;
+}
+
 export function resolveDesktopUserDataPath(
   defaultPath: string,
   development: boolean

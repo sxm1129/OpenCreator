@@ -7,7 +7,7 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { createCoverAnalysisExecutor } from '../../src/creator/cover/executor.js';
+import { createCoverAnalysisExecutor, downloadThumbnail } from '../../src/creator/cover/executor.js';
 import type { CreatorExecutorInput } from '../../src/creator/executor.js';
 
 let tempDir = '';
@@ -46,13 +46,13 @@ process.exit(1);
         kind: 'timeout', provider: 'yt-dlp'
       } });
 
-    expect(JSON.parse(await readFile(argsPath, 'utf8'))).toEqual([
-      '--proxy',
-      'http://127.0.0.1:7897',
-      '--dump-single-json',
-      '--no-playlist',
-      'https://www.youtube.com/watch?v=cover-test'
-    ]);
+    const argv = JSON.parse(await readFile(argsPath, 'utf8')) as string[];
+    const proxyFlag = argv.indexOf('--proxy');
+    const separator = argv.indexOf('--');
+    expect(proxyFlag).toBeGreaterThan(-1);
+    expect(argv[proxyFlag + 1]).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/);
+    expect(separator).toBeGreaterThan(proxyFlag + 1);
+    expect(argv[separator + 1]).toBe('https://www.youtube.com/watch?v=cover-test');
     expect(reportProgress).toHaveBeenCalledWith({
       phase: 'reading_source',
       percent: null,
@@ -65,6 +65,84 @@ process.exit(1);
       retryAttempt: 2,
       retryTotal: 3
     });
+  });
+
+  it('rejects lookalike YouTube hostnames and blocks SSRF targets in downloadThumbnail', async () => {
+    tempDir = await mkdtemp(join(tmpdir(), 'creator-cover-executor-'));
+    const config = createDefaultCreatorServicesConfig();
+    config.llm.apiKey = 'text-key';
+    const executor = createCoverAnalysisExecutor({
+      configStore: { read: async () => config },
+      ytDlpPath: process.execPath,
+      ytDlpPrefixArgs: []
+    });
+    const input = stageInput(tempDir, vi.fn());
+    input.job.state.sourceUrl = 'https://evilyoutube.com/watch?v=1';
+    await expect(executor.run(input)).rejects.toMatchObject({ code: 'unsupported_source' });
+
+    await expect(downloadThumbnail(
+      'http://169.254.169.254/latest/meta-data/',
+      '',
+      new AbortController().signal
+    )).rejects.toThrow(/Blocked/i);
+
+    await expect(downloadThumbnail(
+      'http://127.0.0.1:8080/thumb.png',
+      '',
+      new AbortController().signal
+    )).rejects.toThrow(/Blocked/i);
+  });
+
+  it('blocks redirect-to-metadata, rejects unsupported proxy schemes, and bounds yt-dlp stdout in cover executor', async () => {
+    tempDir = await mkdtemp(join(tmpdir(), 'creator-cover-executor-'));
+    let canceled = false;
+    const redirectBody = new ReadableStream<Uint8Array>({
+      cancel() {
+        canceled = true;
+      }
+    });
+    const redirectFetch = vi.fn(async () => new Response(redirectBody, {
+      status: 302,
+      headers: { Location: 'http://169.254.169.254/latest/meta-data/' }
+    }));
+    await expect(downloadThumbnail(
+      'https://93.184.216.34/thumb.png',
+      '',
+      new AbortController().signal,
+      { fetchService: redirectFetch as never }
+    )).rejects.toThrow(/Blocked/i);
+    expect(redirectFetch).toHaveBeenCalledTimes(1);
+    expect(redirectFetch).toHaveBeenCalledWith(expect.objectContaining({ redirect: 'manual' }));
+    expect(canceled).toBe(true);
+
+    await expect(downloadThumbnail(
+      'https://93.184.216.34/thumb.png',
+      'file:///etc/passwd',
+      new AbortController().signal,
+      { fetchService: redirectFetch as never }
+    )).rejects.toMatchObject({ message: expect.stringMatching(/Unsupported proxy protocol/i) });
+
+    const floodScript = join(tempDir, 'flood.mjs');
+    await writeFile(floodScript, 'process.stdout.write("a".repeat(17 * 1024 * 1024));\n');
+    const config = createDefaultCreatorServicesConfig();
+    config.llm.apiKey = 'text-key';
+    const executor = createCoverAnalysisExecutor({
+      configStore: { read: async () => config },
+      ytDlpPath: process.execPath,
+      ytDlpPrefixArgs: [floodScript]
+    });
+    await expect(executor.run(stageInput(tempDir, vi.fn())))
+      .rejects.toMatchObject({
+        code: 'cover_source_analysis_failed',
+        message: 'Video metadata response is too large'
+      });
+
+    config.proxy = 'file:///etc/passwd';
+    await expect(executor.run(stageInput(tempDir, vi.fn())))
+      .rejects.toMatchObject({
+        code: 'cover_source_analysis_failed',
+        message: expect.stringMatching(/Unsupported proxy protocol/i)
+      });
   });
 
   it('reports an extractor update suggestion with yt-dlp facts', async () => {

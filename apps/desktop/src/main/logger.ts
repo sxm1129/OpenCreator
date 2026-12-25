@@ -1,5 +1,6 @@
 import {
   appendFile,
+  chmod,
   mkdir,
   rename,
   rm,
@@ -50,9 +51,11 @@ export function createDesktopLogger(path: string): DesktopLogger {
     };
     queue = queue
       .then(async () => {
-        await mkdir(dirname(path), { recursive: true });
+        await mkdir(dirname(path), { recursive: true, mode: 0o700 });
+        if (process.platform !== 'win32') await chmod(path, 0o600).catch(() => undefined);
         await rotateIfNeeded(path);
         await appendFile(path, `${JSON.stringify(entry)}\n`, { mode: 0o600 });
+        if (process.platform !== 'win32') await chmod(path, 0o600).catch(() => undefined);
       })
       .catch(() => undefined);
   };

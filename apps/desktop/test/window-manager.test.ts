@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   applyWindowAction,
   closeWindowForQuit,
+  configureSessionPermissions,
   contentWindowBounds,
   DebouncedWindowStateWriter,
   nativeWindowBackgroundColor,
@@ -119,5 +120,62 @@ describe('Native window chrome', () => {
   it('matches the native window background to the shared theme', () => {
     expect(nativeWindowBackgroundColor('dark')).toBe('#0a0a0a');
     expect(nativeWindowBackgroundColor('light')).toBe('#e5e5e5');
+  });
+
+  it('denies Electron permissions by default and allows clipboard writes only for internal main-frame origins', () => {
+    let requestHandler: ((wc: unknown, perm: string, cb: (allowed: boolean) => void, details: { requestingUrl?: string; isMainFrame?: boolean }) => void) | undefined;
+    let checkHandler: ((wc: unknown, perm: string, requestingOrigin: string, details?: { requestingUrl?: string; isMainFrame?: boolean; securityOrigin?: string }) => boolean) | undefined;
+    configureSessionPermissions({
+      setPermissionRequestHandler(handler: typeof requestHandler) {
+        requestHandler = handler;
+      },
+      setPermissionCheckHandler(handler: typeof checkHandler) {
+        checkHandler = handler;
+      }
+    } as never, false);
+
+    const allowed: Array<[string, boolean]> = [];
+    for (const [permission, url, isMainFrame] of [
+      ['clipboard-sanitized-write', 'opencreator-app://app/index.html', true],
+      ['clipboard-sanitized-write', '', false],
+      ['clipboard-sanitized-write', 'opencreator-app://app/index.html', false],
+      ['clipboard-sanitized-write', 'https://evil.example/', true],
+      ['clipboard-read', 'opencreator-app://app/index.html', true],
+      ['media', 'opencreator-app://app/index.html', true],
+      ['geolocation', 'opencreator-app://app/index.html', true],
+      ['notifications', 'opencreator-app://app/index.html', true],
+      ['openExternal', 'opencreator-app://app/index.html', true]
+    ] as const) {
+      requestHandler?.({ getURL: () => 'opencreator-app://app/index.html' }, permission, value => allowed.push([`${permission}:${url}:${String(isMainFrame)}`, value]), { requestingUrl: url, isMainFrame });
+    }
+    expect(allowed).toEqual([
+      ['clipboard-sanitized-write:opencreator-app://app/index.html:true', true],
+      ['clipboard-sanitized-write::false', false],
+      ['clipboard-sanitized-write:opencreator-app://app/index.html:false', false],
+      ['clipboard-sanitized-write:https://evil.example/:true', false],
+      ['clipboard-read:opencreator-app://app/index.html:true', false],
+      ['media:opencreator-app://app/index.html:true', false],
+      ['geolocation:opencreator-app://app/index.html:true', false],
+      ['notifications:opencreator-app://app/index.html:true', false],
+      ['openExternal:opencreator-app://app/index.html:true', false]
+    ]);
+    expect(checkHandler?.({}, 'clipboard-sanitized-write', 'opencreator-app://app', { isMainFrame: true })).toBe(true);
+    expect(checkHandler?.({}, 'clipboard-sanitized-write', 'opencreator-app://app', { isMainFrame: false })).toBe(false);
+    expect(checkHandler?.({}, 'clipboard-sanitized-write', 'opencreator-app://app', { securityOrigin: 'null' })).toBe(false);
+    expect(checkHandler?.({}, 'clipboard-sanitized-write', 'https://evil.example', { isMainFrame: true })).toBe(false);
+    expect(checkHandler?.({}, 'media', 'opencreator-app://app', { isMainFrame: true })).toBe(false);
+
+    configureSessionPermissions({
+      setPermissionRequestHandler(handler: typeof requestHandler) {
+        requestHandler = handler;
+      },
+      setPermissionCheckHandler(handler: typeof checkHandler) {
+        checkHandler = handler;
+      }
+    } as never, true);
+    expect(checkHandler?.({}, 'clipboard-sanitized-write', 'http://127.0.0.1:19861', { isMainFrame: true })).toBe(true);
+    expect(checkHandler?.({}, 'clipboard-sanitized-write', 'http://localhost:19861', { isMainFrame: true })).toBe(false);
+    expect(checkHandler?.({}, 'clipboard-sanitized-write', 'http://127.0.0.1:19862', { isMainFrame: true })).toBe(false);
+    expect(checkHandler?.({}, 'clipboard-sanitized-write', 'http://127.0.0.1:19861.evil.example', { isMainFrame: true })).toBe(false);
   });
 });

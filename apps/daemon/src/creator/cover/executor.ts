@@ -4,6 +4,10 @@ import type { CreatorServicesConfigStore } from '../../creator-services/config-s
 import {
   fetchCreatorService
 } from '../../creator-services/upstream-fetch.js';
+import {
+  resolveSafeExternalTarget,
+  startValidatingHttpProxy
+} from '../../security/network-guard.js';
 import type {
   CreatorExecutor,
   CreatorExecutorInput,
@@ -11,7 +15,7 @@ import type {
 } from '../executor.js';
 import { CreatorExecutorError } from '../executor.js';
 import { publicFactsFromFailure, publicFactsFromHttpResponse } from '../public-error-facts.js';
-import { spawnCreatorProcess } from '../process-tree.js';
+import { spawnCreatorProcess, terminateProcessTree } from '../process-tree.js';
 import { validateImageFile } from '../validators/image.js';
 import { withYtDlpProxy } from '../yt-dlp/args.js';
 import { classifyYtDlpFailure } from '../yt-dlp/failure.js';
@@ -162,7 +166,39 @@ export function createCoverAnalysisExecutor(input: {
   };
 }
 
-function runYtDlp(
+const MAX_THUMBNAIL_REDIRECTS = 5;
+const MAX_YT_DLP_STDOUT_BYTES = 16 * 1024 * 1024;
+const MAX_YT_DLP_STDERR_BYTES = 64 * 1024;
+const ALLOWED_SOCKS_PROXY_PROTOCOLS = new Set(['socks4:', 'socks4a:', 'socks5:', 'socks5h:']);
+
+function validateProxyConfig(proxy: string): {
+  trimmedProxy: string;
+  useValidatingProxy: boolean;
+  isSocks: boolean;
+} {
+  const trimmedProxy = proxy.trim();
+  if (!trimmedProxy) {
+    return { trimmedProxy: '', useValidatingProxy: true, isSocks: false };
+  }
+  let parsedProxy: URL;
+  try {
+    parsedProxy = new URL(trimmedProxy);
+  } catch {
+    throw new CreatorExecutorError('cover_source_analysis_failed', 'Invalid proxy URL');
+  }
+  if (parsedProxy.protocol === 'http:' || parsedProxy.protocol === 'https:') {
+    return { trimmedProxy, useValidatingProxy: true, isSocks: false };
+  }
+  if (ALLOWED_SOCKS_PROXY_PROTOCOLS.has(parsedProxy.protocol)) {
+    return { trimmedProxy, useValidatingProxy: false, isSocks: true };
+  }
+  throw new CreatorExecutorError(
+    'cover_source_analysis_failed',
+    `Unsupported proxy protocol: ${parsedProxy.protocol}`
+  );
+}
+
+async function runYtDlp(
   input: {
     ytDlpPath: string;
     ytDlpPrefixArgs?: string[];
@@ -173,77 +209,163 @@ function runYtDlp(
   proxy: string,
   stage: CreatorExecutorInput
 ): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const ytDlp = input.getYtDlpRuntime?.() ?? {
-      version: 'configured',
-      executable: input.ytDlpPath,
-      prefixArgs: input.ytDlpPrefixArgs ?? [],
-      env: input.ytDlpEnv ?? {}
-    };
-    const child = spawnCreatorProcess(
-      ytDlp.executable,
-      [
-        ...ytDlp.prefixArgs,
-        ...withYtDlpProxy([
-          '--dump-single-json',
-          '--no-playlist',
-          url
-        ], proxy)
-      ],
-      {
-        cwd: stage.workdir,
-        env: {
-          ...process.env,
-          ...ytDlp.env
-        },
-        stdio: ['ignore', 'pipe', 'pipe']
-      },
-      stage.signal
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    throw new CreatorExecutorError(
+      'unsupported_source',
+      'Only public HTTP(S) YouTube URLs are supported for cover analysis'
     );
-    let stdout = '';
-    let stderr = '';
-    let pendingStderr = '';
-    child.stdout?.on('data', chunk => {
-      stdout += String(chunk);
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    throw new CreatorExecutorError(
+      'unsupported_source',
+      'Only public HTTP(S) YouTube URLs are supported for cover analysis'
+    );
+  }
+  const safeUrl = parsed.toString();
+  const { trimmedProxy, useValidatingProxy, isSocks } = validateProxyConfig(proxy);
+  const proxyServer = useValidatingProxy
+    ? await startValidatingHttpProxy(trimmedProxy ? { upstreamProxy: trimmedProxy } : {})
+    : undefined;
+  const effectiveProxy = proxyServer?.proxyUrl ?? trimmedProxy;
+  try {
+    return await new Promise((resolve, reject) => {
+      const ytDlp = input.getYtDlpRuntime?.() ?? {
+        version: 'configured',
+        executable: input.ytDlpPath,
+        prefixArgs: input.ytDlpPrefixArgs ?? [],
+        env: input.ytDlpEnv ?? {}
+      };
+      const child = spawnCreatorProcess(
+        ytDlp.executable,
+        [
+          ...ytDlp.prefixArgs,
+          ...withYtDlpProxy([
+            '--dump-single-json',
+            '--no-playlist',
+            '--',
+            safeUrl
+          ], effectiveProxy)
+        ],
+        {
+          cwd: stage.workdir,
+          env: {
+            ...process.env,
+            ...ytDlp.env,
+            ...(proxyServer !== undefined
+              ? {
+                  HTTP_PROXY: proxyServer.proxyUrl,
+                  HTTPS_PROXY: proxyServer.proxyUrl,
+                  http_proxy: proxyServer.proxyUrl,
+                  https_proxy: proxyServer.proxyUrl,
+                  ALL_PROXY: '',
+                  all_proxy: '',
+                  NO_PROXY: '',
+                  no_proxy: ''
+                }
+              : isSocks
+                ? { NO_PROXY: '', no_proxy: '' }
+                : {})
+          },
+          stdio: ['ignore', 'pipe', 'pipe']
+        },
+        stage.signal
+      );
+      const stdoutChunks: Buffer[] = [];
+      let stdoutBytes = 0;
+      let stderr = '';
+      let pendingStderr = '';
+      let failed = false;
+      child.stdout?.on('data', chunk => {
+        if (failed) return;
+        const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk));
+        stdoutBytes += buf.byteLength;
+        if (stdoutBytes > MAX_YT_DLP_STDOUT_BYTES) {
+          failed = true;
+          void terminateProcessTree(child.pid);
+          reject(new CreatorExecutorError(
+            'cover_source_analysis_failed',
+            'Video metadata response is too large'
+          ));
+          return;
+        }
+        stdoutChunks.push(buf);
+      });
+      child.stderr?.on('data', chunk => {
+        if (failed) return;
+        const text = String(chunk);
+        stderr = (stderr + text).slice(-MAX_YT_DLP_STDERR_BYTES);
+        pendingStderr += text;
+        const lines = pendingStderr.split(/\r?\n/);
+        pendingStderr = (lines.pop() ?? '').slice(-MAX_YT_DLP_STDERR_BYTES);
+        for (const line of lines) reportYtDlpRetry(line, stage);
+      });
+      child.once('error', error => {
+        if (failed) return;
+        failed = true;
+        reject(error);
+      });
+      child.once('close', code => {
+        if (failed) return;
+        if (pendingStderr) reportYtDlpRetry(pendingStderr, stage);
+        const stdout = Buffer.concat(stdoutChunks, stdoutBytes).toString('utf8');
+        if (code === 0 && stdout.trim()) {
+          resolve(stdout);
+          return;
+        }
+        reject(classifyYtDlpFailure(stderr, code, 'cover_source_analysis_failed'));
+      });
     });
-    child.stderr?.on('data', chunk => {
-      const text = String(chunk);
-      stderr += text;
-      pendingStderr += text;
-      const lines = pendingStderr.split(/\r?\n/);
-      pendingStderr = lines.pop() ?? '';
-      for (const line of lines) reportYtDlpRetry(line, stage);
-    });
-    child.once('error', reject);
-    child.once('close', code => {
-      if (pendingStderr) reportYtDlpRetry(pendingStderr, stage);
-      if (code === 0 && stdout.trim()) {
-        resolve(stdout);
-        return;
-      }
-      reject(classifyYtDlpFailure(stderr, code, 'cover_source_analysis_failed'));
-    });
-  });
+  } finally {
+    await proxyServer?.close();
+  }
 }
 
 export async function downloadThumbnail(
   url: string,
   proxy: string,
-  signal: AbortSignal
+  signal: AbortSignal,
+  options: { fetchService?: typeof fetchCreatorService } = {}
 ): Promise<{ content: Buffer; mimeType: 'image/png' | 'image/jpeg' | 'image/webp' }> {
-  const endpoint = new URL(url);
-  if (endpoint.protocol !== 'https:' && endpoint.protocol !== 'http:') {
-    throw new Error('Unsupported thumbnail URL');
+  const fetchService = options.fetchService ?? fetchCreatorService;
+  const { trimmedProxy } = validateProxyConfig(proxy);
+  let current = await resolveSafeExternalTarget(url);
+  let response: Response | undefined;
+  for (let hop = 0; hop <= MAX_THUMBNAIL_REDIRECTS; hop += 1) {
+    response = await fetchService({
+      endpoint: current.url,
+      method: 'GET',
+      headers: {},
+      proxy: trimmedProxy,
+      signal,
+      redirect: 'manual',
+      maxResponseBytes: 20 * 1024 * 1024,
+      pinnedTarget: current
+    });
+    if (response.status >= 300 && response.status < 400) {
+      const location = response.headers.get('location');
+      await response.body?.cancel().catch(() => undefined);
+      if (!location || hop === MAX_THUMBNAIL_REDIRECTS) {
+        throw new Error('Thumbnail redirected too many times or missed Location');
+      }
+      let nextUrl: string;
+      try {
+        nextUrl = new URL(location, current.url).toString();
+      } catch {
+        throw new Error('Thumbnail redirect target is invalid');
+      }
+      current = await resolveSafeExternalTarget(nextUrl);
+      continue;
+    }
+    break;
   }
-  const response = await fetchCreatorService({
-    endpoint,
-    method: 'GET',
-    headers: {},
-    proxy,
-    signal,
-    maxResponseBytes: 20 * 1024 * 1024
-  });
+  if (response === undefined) {
+    throw new Error('Thumbnail request failed');
+  }
   if (!response.ok) {
+    await response.body?.cancel().catch(() => undefined);
     throw Object.assign(new Error(`Thumbnail request failed: HTTP ${response.status}`), {
       publicFacts: publicFactsFromHttpResponse(response.status, 'thumbnail')
     });
@@ -295,8 +417,10 @@ function reportYtDlpRetry(line: string, stage: CreatorExecutorInput): void {
 
 function isYoutubeUrl(value: string): boolean {
   try {
-    const host = new URL(value).hostname.toLowerCase();
-    return host === 'youtu.be' || host.endsWith('youtube.com');
+    const parsed = new URL(value);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false;
+    const host = parsed.hostname.toLowerCase().replace(/\.+$/, '');
+    return host === 'youtu.be' || host === 'youtube.com' || host.endsWith('.youtube.com');
   } catch {
     return false;
   }

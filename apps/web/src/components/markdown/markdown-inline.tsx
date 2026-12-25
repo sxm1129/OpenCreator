@@ -40,8 +40,15 @@ function formatSkillName(reference: string): string {
 
 function getSiteIconUrl(href: string): string | undefined {
   if (!/^https?:/iu.test(href)) return undefined;
-  const url = new URL(href);
-  return OFFICIAL_SITE_ICONS[url.hostname.toLowerCase()] ?? `${url.origin}/favicon.ico`;
+  try {
+    const url = new URL(href);
+    const hostname = url.hostname.toLowerCase();
+    return Object.hasOwn(OFFICIAL_SITE_ICONS, hostname)
+      ? OFFICIAL_SITE_ICONS[hostname]
+      : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 export function isWorkspaceFilePath(value: string): boolean {

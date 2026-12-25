@@ -1,4 +1,7 @@
+import { randomUUID } from 'node:crypto';
 import {
+  chmodSync,
+  constants,
   copyFileSync,
   existsSync,
   mkdirSync,
@@ -96,12 +99,16 @@ function deleteProfile(codexHome: string, name: string): void {
 }
 
 function writeProfileFile(codexHome: string, profileName: string, fileName: string, content: string): void {
-  mkdirSync(codexHome, { recursive: true });
+  mkdirSync(codexHome, { recursive: true, mode: 0o700 });
+  if (process.platform !== 'win32') chmodSync(codexHome, 0o700);
   const profilePath = join(codexHome, fileName);
-  const tempPath = join(codexHome, `.${fileName}.${process.pid}.${Date.now()}.${nextFileCounter()}.tmp`);
+  const tempPath = join(codexHome, `.${fileName}.${process.pid}.${randomUUID()}.tmp`);
+  let wroteTemp = false;
 
   try {
-    writeFileSync(tempPath, content);
+    writeFileSync(tempPath, content, { flag: 'wx', mode: 0o600 });
+    wroteTemp = true;
+    if (process.platform !== 'win32') chmodSync(tempPath, 0o600);
     const tempContent = readFileSync(tempPath, 'utf8');
     parse(tempContent);
     const parsedOverlay = parseCodexProfileOverlay(profileName, tempContent);
@@ -109,8 +116,9 @@ function writeProfileFile(codexHome: string, profileName: string, fileName: stri
       throw new Error(`CODEX_PROFILE_INVALID: ${parsedOverlay.diagnostics.join('; ')}`);
     }
     renameSync(tempPath, profilePath);
+    if (process.platform !== 'win32') chmodSync(profilePath, 0o600);
   } catch (error) {
-    rmSync(tempPath, { force: true });
+    if (wroteTemp) rmSync(tempPath, { force: true });
     throw error;
   }
 }
@@ -128,9 +136,21 @@ function validateBaseConfig(codexHome: string): void {
 
 function backupProfile(codexHome: string, fileName: string, profilePath: string): void {
   const backupDir = join(codexHome, 'backups');
-  mkdirSync(backupDir, { recursive: true });
-  const backupPath = join(backupDir, `${fileName}.${new Date().toISOString().replace(/[:.]/g, '-')}.${nextFileCounter()}.bak`);
-  copyFileSync(profilePath, backupPath);
+  mkdirSync(backupDir, { recursive: true, mode: 0o700 });
+  if (process.platform !== 'win32') chmodSync(backupDir, 0o700);
+  const backupPath = join(
+    backupDir,
+    `${fileName}.${new Date().toISOString().replace(/[:.]/g, '-')}.${nextFileCounter()}.${randomUUID()}.bak`
+  );
+  copyFileSync(profilePath, backupPath, constants.COPYFILE_EXCL);
+  if (process.platform !== 'win32') {
+    try {
+      chmodSync(backupPath, 0o600);
+    } catch (error) {
+      rmSync(backupPath, { force: true });
+      throw error;
+    }
+  }
 }
 
 function serializeKey(key: string): string {

@@ -121,6 +121,7 @@ export class WindowManager {
           : details.requestHeaders });
       }
     );
+    configureSessionPermissions(window.webContents.session, this.input.development);
     window.webContents.setWindowOpenHandler(({ url }) => {
       if (isAllowedExternalUrl(url)) void shell.openExternal(url);
       return { action: 'deny' };
@@ -446,6 +447,36 @@ export function isWorkspaceUrl(value: string, development: boolean): boolean {
   } catch {
     return false;
   }
+}
+
+export function configureSessionPermissions(
+  session: Pick<Electron.Session, 'setPermissionRequestHandler' | 'setPermissionCheckHandler'>,
+  development: boolean
+): void {
+  const allowPermission = (permission: string, requestingUrl: string): boolean => (
+    permission === 'clipboard-sanitized-write'
+    && isInternalPermissionOrigin(requestingUrl, development)
+  );
+  session.setPermissionRequestHandler((_webContents, permission, callback, details) => {
+    if (details.isMainFrame === false || !details.requestingUrl) {
+      callback(false);
+      return;
+    }
+    callback(allowPermission(permission, details.requestingUrl));
+  });
+  session.setPermissionCheckHandler((_webContents, permission, requestingOrigin, details) => {
+    if (details?.isMainFrame === false || details?.securityOrigin === 'null') {
+      return false;
+    }
+    const candidate = details?.requestingUrl || requestingOrigin;
+    return allowPermission(permission, candidate);
+  });
+}
+
+function isInternalPermissionOrigin(value: string, development: boolean): boolean {
+  if (!value) return false;
+  return isInternalWindowUrl(value, development)
+    || isInternalWindowUrl(`${value.replace(/\/+$/, '')}/`, development);
 }
 
 function isAllowedExternalUrl(value: string): boolean {

@@ -4497,7 +4497,7 @@ export function AppController(props: AppControllerProps) {
         }}
         onClose={closeFileWorkspace}
         onSelectPath={selectWorkspaceFile}
-        onOpenExternal={(url) => void hostBridge.openExternal(url)}
+        onOpenExternal={(url) => void hostBridge.openExternal(url).catch(() => undefined)}
       />
     </section>
   ) : conversationPage;

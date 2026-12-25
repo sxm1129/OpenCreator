@@ -333,6 +333,41 @@ describe('yt-dlp update manager', () => {
       code: 'creator_yt_dlp_update_check_failed'
     });
   });
+
+  it('cancels redirect response bodies on follow and untrusted redirect rejection', async () => {
+    root = await mkdtemp(join(tmpdir(), 'creator-yt-dlp-update-'));
+    const bundledRuntime = await createBundledRuntime(root);
+    const canceled: string[] = [];
+    const makeRedirect = (location: string) => {
+      const body = new ReadableStream<Uint8Array>({
+        cancel() {
+          canceled.push(location);
+        }
+      });
+      return new Response(body, { status: 302, headers: { location } });
+    };
+    const fetchImpl = vi.fn(async (input: string | URL | Request) => {
+      const url = typeof input === 'string'
+        ? input
+        : input instanceof URL
+          ? input.toString()
+          : input.url;
+      if (url.includes('/releases/latest')) {
+        return makeRedirect('https://evil.example/payload');
+      }
+      return new Response('not found', { status: 404 });
+    }) as unknown as typeof fetch;
+    const manager = await createManager(
+      join(root, 'updates'),
+      bundledRuntime,
+      fetchImpl
+    );
+
+    await expect(manager.check({ force: true })).rejects.toMatchObject({
+      code: 'creator_yt_dlp_update_check_failed'
+    });
+    expect(canceled).toEqual(['https://evil.example/payload']);
+  });
 });
 
 async function createBundledRuntime(

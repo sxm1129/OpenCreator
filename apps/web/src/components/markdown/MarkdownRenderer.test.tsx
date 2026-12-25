@@ -239,6 +239,21 @@ describe('MarkdownRenderer', () => {
     );
   });
 
+  it('does not request third-party, loopback, or prototype-key favicons for non-allowlisted markdown links', () => {
+    render(
+      <MarkdownRenderer
+        variant="user"
+        text="$seo-audit https://example.com/page http://127.0.0.1:8080/internal https://constructor/page https://__proto__/page"
+      />
+    );
+
+    expect(screen.getByRole('link', { name: 'https://example.com/page' }).querySelector('img')).toBeNull();
+    expect(screen.getByRole('link', { name: 'http://127.0.0.1:8080/internal' }).querySelector('img')).toBeNull();
+    expect(screen.getByRole('link', { name: 'https://constructor/page' }).querySelector('img')).toBeNull();
+    expect(screen.getByRole('link', { name: 'https://__proto__/page' }).querySelector('img')).toBeNull();
+    expect(document.querySelectorAll('img')).toHaveLength(0);
+  });
+
   it('extracts unique workspace files for final artifact cards', () => {
     expect(extractWorkspaceFilePaths(
       '打开 reports/aso-audit.html，也可以查看 `reports/aso-audit.html` 和 data/score.xlsx。'

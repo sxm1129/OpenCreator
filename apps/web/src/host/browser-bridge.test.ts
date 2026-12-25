@@ -173,4 +173,38 @@ describe('browserBridge', () => {
     expect(focus).toHaveBeenCalledTimes(1);
     expect(close).toHaveBeenCalledTimes(1);
   });
+
+  it('allows only HTTPS or loopback HTTP URLs in openExternal and prepareExternalNavigation', async () => {
+    const open = vi.spyOn(window, 'open').mockReturnValue(null);
+    try {
+      for (const unsafe of [
+        'javascript:alert(1)',
+        'data:text/html,<x>',
+        'file:///etc/passwd',
+        'http://example.com',
+        'http://user:pass@127.0.0.1:8080/auth'
+      ]) {
+        await expect(browserBridge.openExternal(unsafe)).rejects.toThrow(/HTTPS/i);
+      }
+      expect(open).not.toHaveBeenCalled();
+
+      await browserBridge.openExternal('https://open-creator.ai/docs');
+      await browserBridge.openExternal('http://127.0.0.1:19861/auth');
+      expect(open).toHaveBeenCalledWith('https://open-creator.ai/docs', '_blank', 'noopener,noreferrer');
+      expect(open).toHaveBeenCalledWith('http://127.0.0.1:19861/auth', '_blank', 'noopener,noreferrer');
+
+      const replace = vi.fn();
+      const tab = { opener: window, name: '', closed: false, location: { replace }, close: vi.fn() };
+      open.mockReturnValue(tab as unknown as Window);
+      const nav = browserBridge.prepareExternalNavigation!();
+      expect(() => nav.navigate('javascript:alert(1)')).toThrow(/HTTPS/i);
+      expect(() => nav.navigate('http://example.com')).toThrow(/HTTPS/i);
+      nav.navigate('http://localhost:3000/auth');
+      nav.navigate('http://[::1]:3000/auth');
+      expect(replace).toHaveBeenNthCalledWith(1, 'http://localhost:3000/auth');
+      expect(replace).toHaveBeenNthCalledWith(2, 'http://[::1]:3000/auth');
+    } finally {
+      open.mockRestore();
+    }
+  });
 });

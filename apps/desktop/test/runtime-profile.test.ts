@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { resolveDesktopUserDataPath } from '../src/main/runtime-profile.js';
+import {
+  resolveDesktopDevelopmentMode,
+  resolveDesktopUserDataPath
+} from '../src/main/runtime-profile.js';
 
 describe('Desktop runtime profile', () => {
   it('keeps the installed userData directory unchanged', () => {
@@ -14,5 +17,12 @@ describe('Desktop runtime profile', () => {
       '/Users/demo/Library/Application Support/OpenCreator',
       true
     )).toBe('/Users/demo/Library/Application Support/OpenCreator Development');
+  });
+
+  it('ignores OPENCREATOR_DESKTOP_DEV when running a packaged build', () => {
+    expect(resolveDesktopDevelopmentMode(true, '1')).toBe(false);
+    expect(resolveDesktopDevelopmentMode(true, undefined)).toBe(false);
+    expect(resolveDesktopDevelopmentMode(false, undefined)).toBe(true);
+    expect(resolveDesktopDevelopmentMode(false, '1')).toBe(true);
   });
 });

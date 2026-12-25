@@ -4,14 +4,21 @@ import (
 	"go.uber.org/zap"
 	"go.uber.org/zap/zapcore"
 	"os"
+	"runtime"
 )
 
 var Logger *zap.Logger
 
 func InitLogger() {
-	file, err := os.OpenFile("app.log", os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0666)
+	file, err := openPrivateLogFile("app.log")
 	if err != nil {
 		panic("无法打开日志文件: " + err.Error())
+	}
+	if runtime.GOOS != "windows" {
+		if err := file.Chmod(0o600); err != nil {
+			_ = file.Close()
+			panic("无法设置日志文件权限: " + err.Error())
+		}
 	}
 
 	fileSyncer := zapcore.AddSync(file)

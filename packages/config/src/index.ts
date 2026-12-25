@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import {
   chmodSync,
   closeSync,
@@ -370,9 +371,15 @@ function writeConfigFile(path: string, document: OpenCreatorConfigDocument): voi
       ? {}
       : { creator_services: document.creatorServices })
   };
-  const temporary = `${path}.${process.pid}.tmp`;
-  writeFileSync(temporary, stringify(serializable as any), { mode: 0o600 });
-  renameSync(temporary, path);
+  const temporary = `${path}.${process.pid}.${randomUUID()}.tmp`;
+  try {
+    writeFileSync(temporary, stringify(serializable as any), { flag: 'wx', mode: 0o600 });
+    if (process.platform !== 'win32') chmodSync(temporary, 0o600);
+    renameSync(temporary, path);
+    if (process.platform !== 'win32') chmodSync(path, 0o600);
+  } finally {
+    rmSync(temporary, { force: true });
+  }
 }
 
 function serializeStorage(value: OpenCreatorStorageSettings): Record<string, unknown> {

@@ -1,4 +1,6 @@
+import { request as httpRequest } from 'node:http';
 import { request as httpsRequest } from 'node:https';
+import { isIP } from 'node:net';
 import { HttpsProxyAgent } from 'https-proxy-agent';
 import { safePublicRequestId, sanitizePublicErrorFacts, type PublicErrorFacts } from '@opencreator/protocol';
 import { publicFactsFromHttpResponse } from '../creator/public-error-facts.js';
@@ -7,6 +9,21 @@ import {
   withBoundedResponse,
   type ResolvedSafeExternalTarget
 } from '../security/network-guard.js';
+
+const NULL_BODY_STATUSES = new Set([101, 204, 205, 304]);
+
+function toResponseHeaders(rawHeaders: Record<string, string | string[] | undefined>): Headers {
+  const headers = new Headers();
+  for (const [key, value] of Object.entries(rawHeaders)) {
+    if (value === undefined) continue;
+    if (Array.isArray(value)) {
+      for (const item of value) headers.append(key, item);
+    } else {
+      headers.set(key, value);
+    }
+  }
+  return headers;
+}
 
 export async function fetchCreatorService(input: {
   endpoint: URL;
@@ -30,7 +47,7 @@ export async function fetchCreatorService(input: {
       maxResponseBytes: input.maxResponseBytes
     });
   }
-  if (input.fetchImpl !== undefined || !input.proxy || input.endpoint.protocol !== 'https:') {
+  if (input.fetchImpl !== undefined || !input.proxy) {
     const response = await (input.fetchImpl ?? fetch)(input.endpoint, {
       method: input.method,
       headers: input.headers,
@@ -43,6 +60,80 @@ export async function fetchCreatorService(input: {
       ...(input.redirect === undefined ? {} : { redirect: input.redirect })
     });
     return await withBoundedResponse(response, input.maxResponseBytes);
+  }
+  if (input.endpoint.protocol === 'http:') {
+    const proxyUrl = new URL(input.proxy);
+    if (proxyUrl.protocol !== 'http:' && proxyUrl.protocol !== 'https:') {
+      throw new Error(`Unsupported proxy protocol for HTTP fetch: ${proxyUrl.protocol}`);
+    }
+    const proxyHost = proxyUrl.hostname.replace(/^\[|\]$/g, '');
+    const proxyPort = proxyUrl.port ? Number(proxyUrl.port) : proxyUrl.protocol === 'https:' ? 443 : 80;
+    const proxyRequestFn = proxyUrl.protocol === 'https:' ? httpsRequest : httpRequest;
+    const proxyServername = proxyUrl.protocol === 'https:' && isIP(proxyHost) === 0 ? proxyHost : undefined;
+    return await new Promise<Response>((resolveResponse, reject) => {
+      const headers: Record<string, string> = { ...input.headers };
+      if (!Object.keys(headers).some(key => key.toLowerCase() === 'host')) {
+        headers.Host = input.endpoint.host;
+      }
+      if (proxyUrl.username || proxyUrl.password) {
+        const creds = `${decodeURIComponent(proxyUrl.username)}:${decodeURIComponent(proxyUrl.password)}`;
+        headers['Proxy-Authorization'] = `Basic ${Buffer.from(creds).toString('base64')}`;
+      }
+      if (input.body !== undefined) {
+        headers['Content-Length'] = String(Buffer.byteLength(input.body));
+      }
+      const req = proxyRequestFn({
+        host: proxyHost,
+        port: proxyPort,
+        method: input.method,
+        path: input.endpoint.toString(),
+        headers,
+        agent: false,
+        signal: input.signal,
+        ...(proxyServername === undefined ? {} : { servername: proxyServername })
+      }, response => {
+        let failed = false;
+        const fail = (error: Error) => {
+          if (failed) return;
+          failed = true;
+          reject(error);
+        };
+        response.on('error', fail);
+        const contentLength = Number(response.headers['content-length']);
+        if (Number.isFinite(contentLength) && contentLength > input.maxResponseBytes) {
+          fail(new Error('Creator service response is too large'));
+          response.destroy();
+          return;
+        }
+        const chunks: Buffer[] = [];
+        let size = 0;
+        response.on('data', (chunk: Buffer) => {
+          if (failed) return;
+          size += chunk.length;
+          if (size > input.maxResponseBytes) {
+            fail(new Error('Creator service response is too large'));
+            response.destroy();
+            return;
+          }
+          chunks.push(chunk);
+        });
+        response.on('end', () => {
+          if (failed) return;
+          const status = response.statusCode ?? 502;
+          try {
+            const headers = toResponseHeaders(response.headers);
+            resolveResponse(new Response(
+              NULL_BODY_STATUSES.has(status) ? null : Buffer.concat(chunks),
+              { status, headers }
+            ));
+          } catch (error) {
+            fail(error instanceof Error ? error : new Error(String(error)));
+          }
+        });
+      });
+      req.on('error', reject);
+      req.end(input.body);
+    });
   }
 
   return await new Promise<Response>((resolveResponse, reject) => {

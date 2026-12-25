@@ -1,7 +1,10 @@
 import {
+  chmodSync,
   mkdtempSync,
   readFileSync,
-  rmSync
+  rmSync,
+  statSync,
+  writeFileSync
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -133,5 +136,15 @@ describe('OpenCreator config', () => {
       outputRoot: join(root, 'Outputs')
     });
     expect(readFileSync(path, 'utf8')).toContain('[storage]');
+  });
+
+  it.skipIf(process.platform === 'win32')('tightens config.toml permissions to 0600 even when replacing a predictable temp file', () => {
+    const root = mkdtempSync(join(tmpdir(), 'opencreator-config-'));
+    tempDirs.push(root);
+    const path = join(root, 'config.toml');
+    writeFileSync(`${path}.${process.pid}.tmp`, 'stale', { mode: 0o644 });
+    chmodSync(`${path}.${process.pid}.tmp`, 0o644);
+    updateOpenCreatorUiSettings(path, { language: 'en-US' });
+    expect(statSync(path).mode & 0o777).toBe(0o600);
   });
 });

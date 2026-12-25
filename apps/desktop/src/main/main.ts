@@ -26,7 +26,10 @@ import {
   revealPath
 } from './native-actions.js';
 import { NotificationManager } from './notification-manager.js';
-import { resolveDesktopUserDataPath } from './runtime-profile.js';
+import {
+  resolveDesktopDevelopmentMode,
+  resolveDesktopUserDataPath
+} from './runtime-profile.js';
 import {
   installProtocolHandler,
   registerPrivilegedSchemes
@@ -48,8 +51,10 @@ import type {
 registerPrivilegedSchemes();
 app.setName('OpenCreator');
 const APP_ENTRY_AT = Date.now();
-const DEVELOPMENT =
-  process.env.OPENCREATOR_DESKTOP_DEV === '1' || !app.isPackaged;
+const DEVELOPMENT = resolveDesktopDevelopmentMode(
+  app.isPackaged,
+  process.env.OPENCREATOR_DESKTOP_DEV
+);
 if (DEVELOPMENT) {
   app.setPath(
     'userData',
@@ -114,6 +119,19 @@ async function launchDesktop(): Promise<void> {
     ?? app.getPath('documents');
   const logDir = paths.logsDir;
   const logger = createDesktopLogger(join(logDir, 'desktop-main.log'));
+  app.on('render-process-gone', (_event, _webContents, details) => {
+    logger.error('Desktop renderer process exited unexpectedly', {
+      reason: details.reason,
+      exitCode: details.exitCode
+    });
+  });
+  app.on('child-process-gone', (_event, details) => {
+    logger.error('Desktop child process exited unexpectedly', {
+      type: details.type,
+      reason: details.reason,
+      exitCode: details.exitCode
+    });
+  });
   const settings = createSettingsStore(paths.configFile);
   const daemon = new DaemonManager(logger);
   const tray = new TrayManager();
