@@ -134,6 +134,7 @@ assertSize('Stickman assets', join(daemonDir, 'runtime', 'stickman-assets'), 16 
 assertSize('Desktop package', packageRoot, 1600 * 1024 * 1024);
 await assertFuseConfiguration();
 await verifyMacPackageMetadata();
+verifyWindowsPackageMetadata();
 
 console.log(JSON.stringify({
   ok: true,
@@ -638,7 +639,9 @@ async function assertCreatorRuntime() {
 }
 
 function assertCodexRuntime() {
-  const runtime = verifyCodexRuntime(codexRuntimeDir, targetPlatform, targetArch);
+  const runtime = verifyCodexRuntime(codexRuntimeDir, targetPlatform, targetArch, {
+    allowSigned: manifest.macSigningMode === 'developer-id'
+  });
   if (typeof manifest.packageRoot !== 'string') return;
   if (
     manifest.codexRuntimeVersion !== runtime.version
@@ -938,7 +941,7 @@ function verifyDeveloperIdSignature() {
 
 function verifyEmbeddedRuntimeSignatures() {
   const embeddedBinaries = [];
-  for (const root of [daemonDir, creatorRuntimeDir, sourceStickmanRuntimeDir]) {
+  for (const root of [daemonDir, creatorRuntimeDir, codexRuntimeDir, sourceStickmanRuntimeDir]) {
     walk(root, path => {
       if (isMachOBinary(path)) embeddedBinaries.push(path);
     });
@@ -970,6 +973,39 @@ function verifyEmbeddedRuntimeSignatures() {
       throw new Error(
         'Embedded runtime binary is not signed for distribution: '
         + `${relative(packageRoot, path)}`
+      );
+    }
+  }
+}
+
+function verifyWindowsPackageMetadata() {
+  if (process.platform !== 'win32' || targetPlatform !== 'win32') return;
+  const requireSigned = process.env.OPENCREATOR_REQUIRE_AUTHENTICODE === '1'
+    || manifest.windowsSigningMode === 'authenticode';
+  if (!requireSigned) return;
+  const targets = [executable];
+  for (const artifact of manifest.artifacts ?? []) {
+    if (typeof artifact?.path === 'string' && artifact.path.endsWith('.exe')) {
+      targets.push(resolve(artifact.path));
+    }
+  }
+  for (const target of targets) {
+    assertExists(target);
+    const result = spawnSync('powershell.exe', [
+      '-NoProfile',
+      '-NonInteractive',
+      '-Command',
+      '(Get-AuthenticodeSignature -LiteralPath $env:OC_SIGN_TARGET).Status'
+    ], {
+      env: { ...process.env, OC_SIGN_TARGET: target },
+      encoding: 'utf8',
+      timeout: 30_000,
+      windowsHide: true
+    });
+    if (result.status !== 0 || result.stdout.trim() !== 'Valid') {
+      throw new Error(
+        `Windows Authenticode signature is invalid for ${target}: `
+        + `${result.stdout.trim() || result.stderr.trim() || 'unknown error'}`
       );
     }
   }

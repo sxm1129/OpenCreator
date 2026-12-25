@@ -116,9 +116,11 @@ const {
   args,
   builderEnv,
   macSigning,
+  windowsSigningMode,
   notarizationArgs
 } = electronBuilderArguments(mode, platform, arch, env, {
   signedDirectoryRequested,
+  officialBuild,
   appleTeamId: process.env.OPENCREATOR_APPLE_TEAM_ID
     ?? process.env.APPLE_TEAM_ID
 });
@@ -275,6 +277,7 @@ const packageWithSigningEnvironment = async builderEnv => {
     ytDlpVersion: creatorRuntimeManifest.ytDlp?.version,
     ytDlpPythonVersion: creatorRuntimeManifest.ytDlp?.pythonVersion,
     macSigningMode: macSigning.mode,
+    windowsSigningMode,
     appleTeamId: macSigning.teamId ?? null,
     artifacts: [...artifacts, componentArchive].map(path => ({
       path,
@@ -302,6 +305,9 @@ const packageWithSigningEnvironment = async builderEnv => {
       ...builderEnv,
       OPENCREATOR_DESKTOP_BUILD_MANIFEST: manifestPath,
       OPENCREATOR_DESKTOP_PACKAGE_ROOT: packageRoot,
+      ...(windowsSigningMode === 'authenticode'
+        ? { OPENCREATOR_REQUIRE_AUTHENTICODE: '1' }
+        : {}),
       ...(macSigning.mode === 'developer-id'
         ? {
             OPENCREATOR_REQUIRE_DEVELOPER_ID: '1',
@@ -360,6 +366,7 @@ function electronBuilderArguments(
     teamId: undefined,
     identity: undefined
   };
+  let windowsSigningMode = targetPlatform === 'win32' ? 'unsigned' : 'not-applicable';
   let notarizationArgs = [];
   if (packageMode === 'dir') {
     args.push('--dir', platformFlag(targetPlatform), `--${targetArch}`);
@@ -414,12 +421,34 @@ function electronBuilderArguments(
     }
   } else if (targetPlatform === 'win32') {
     args.push('--win', 'nsis', `--${targetArch}`);
-    if (hasValue(nextEnv.WIN_CSC_LINK)) {
-      nextEnv.CSC_LINK = nextEnv.WIN_CSC_LINK;
-      nextEnv.CSC_KEY_PASSWORD = nextEnv.WIN_CSC_KEY_PASSWORD;
-    }
-    if (!hasValue(nextEnv.CSC_LINK)) {
+    const allowUnsignedWindows = packageMode !== 'release'
+      && nextEnv.OPENCREATOR_ALLOW_UNSIGNED_WINDOWS === '1';
+    if (allowUnsignedWindows) {
+      delete nextEnv.WIN_CSC_LINK;
+      delete nextEnv.WIN_CSC_KEY_PASSWORD;
+      delete nextEnv.CSC_LINK;
+      delete nextEnv.CSC_KEY_PASSWORD;
       nextEnv.CSC_IDENTITY_AUTO_DISCOVERY = 'false';
+      windowsSigningMode = 'unsigned';
+    } else {
+      if (hasValue(nextEnv.WIN_CSC_LINK)) {
+        if (!hasValue(nextEnv.WIN_CSC_KEY_PASSWORD)) {
+          throw new Error('Windows signing requires WIN_CSC_KEY_PASSWORD with WIN_CSC_LINK');
+        }
+        nextEnv.CSC_LINK = nextEnv.WIN_CSC_LINK;
+        nextEnv.CSC_KEY_PASSWORD = nextEnv.WIN_CSC_KEY_PASSWORD;
+      }
+      if (hasValue(nextEnv.CSC_LINK)) {
+        windowsSigningMode = 'authenticode';
+      } else if (packageMode === 'release' || options.officialBuild) {
+        throw new Error(
+          'Official Windows builds require WIN_CSC_LINK and WIN_CSC_KEY_PASSWORD '
+          + '(or explicitly set OPENCREATOR_ALLOW_UNSIGNED_WINDOWS=1 for internal testing)'
+        );
+      } else {
+        nextEnv.CSC_IDENTITY_AUTO_DISCOVERY = 'false';
+        windowsSigningMode = 'unsigned';
+      }
     }
   } else if (packageMode === 'dist') {
     args.push('--linux', `--${targetArch}`);
@@ -443,6 +472,7 @@ function electronBuilderArguments(
     args,
     builderEnv: nextEnv,
     macSigning,
+    windowsSigningMode,
     notarizationArgs
   };
 }

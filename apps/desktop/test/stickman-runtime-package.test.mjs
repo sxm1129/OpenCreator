@@ -91,7 +91,7 @@ describe('Stickman Runtime package contract', () => {
     expect(source).toContain('descriptor.archiveSha256');
     expect(source).toContain('descriptor.manifestSha256');
     expect(source).toContain(
-      '[daemonDir, creatorRuntimeDir, sourceStickmanRuntimeDir]'
+      '[daemonDir, creatorRuntimeDir, codexRuntimeDir, sourceStickmanRuntimeDir]'
     );
   });
 });

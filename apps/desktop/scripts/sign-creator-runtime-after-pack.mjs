@@ -14,6 +14,7 @@ import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { verifyCreatorRuntime } from './creator-runtime-contract.mjs';
 import { verifyCreatorRuntimeBuild } from './creator-runtime-build.mjs';
+import { verifyCodexRuntime } from './codex-runtime-contract.mjs';
 import { verifyStickmanRuntime } from './stickman-runtime-contract.mjs';
 import { findDeveloperIdIdentity, withMacSigningKeychain } from './mac-signing.mjs';
 import { prepareMacAppIcon } from './mac-app-icon.mjs';
@@ -43,6 +44,7 @@ export async function afterPack(context) {
   }
   await signDaemonRuntimeBundle(context);
   await signCreatorRuntimeBundle(context);
+  await signCodexRuntimeBundle(context);
 }
 
 export async function signRemotionComponent(runtimeRoot, env = process.env, options = {}) {
@@ -125,6 +127,16 @@ function creatorRuntimeRoot(context) {
   return join(resources, 'creator-runtime', 'krillinai');
 }
 
+export async function signCodexRuntimeBundle(context, options = {}) {
+  return signPackagedRuntime(context, options, {
+    name: 'Codex Runtime',
+    relativeRoot: ['codex-runtime'],
+    verifyRuntime: options.verifyRuntime ?? verifyCodexRuntime,
+    verifySignedOptions: { allowSigned: true },
+    recordSigningManifest: recordCodexSigningHashes
+  });
+}
+
 export async function signStickmanRuntimeBundle(context, options = {}) {
   return signPackagedRuntime(context, options, {
     name: 'Stickman Runtime',
@@ -185,13 +197,42 @@ async function signPackagedRuntime(context, options, runtime) {
       await signBinary(path, identity, keychainFile);
     }
   }
-  if (runtime.updateManifest !== false) {
+  if (runtime.recordSigningManifest) {
+    runtime.recordSigningManifest(runtimeRoot, binaries);
+  } else if (runtime.updateManifest !== false) {
     updateManifestHashes(runtimeRoot, binaries);
   }
-  verifyRuntime(runtimeRoot, 'darwin', arch);
+  verifyRuntime(runtimeRoot, 'darwin', arch, runtime.verifySignedOptions);
   console.log(
     `[desktop-package] Signed ${binaries.length} ${runtime.name} binaries`
   );
+}
+
+export function recordCodexSigningHashes(runtimeRoot, signedPaths) {
+  const manifestPath = join(runtimeRoot, 'manifest.json');
+  const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
+  const resources = new Map(
+    manifest.resources.map(resource => [resource.path, resource])
+  );
+  if (manifest.codexSigning !== undefined) {
+    throw new Error('Codex Runtime is already signed');
+  }
+  const signedResources = {};
+  for (const path of signedPaths) {
+    const relativePath = relative(runtimeRoot, path).replaceAll('\\', '/');
+    const resource = resources.get(relativePath);
+    if (resource === undefined) {
+      throw new Error(
+        `Signed Codex Runtime binary is absent from its manifest: ${relativePath}`
+      );
+    }
+    signedResources[relativePath] = {
+      unsignedSha256: resource.sha256,
+      signedSha256: hashFile(path)
+    };
+  }
+  manifest.codexSigning = { resources: signedResources };
+  writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
 }
 
 export function updateManifestHashes(runtimeRoot, signedPaths) {

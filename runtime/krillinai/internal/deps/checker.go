@@ -1,8 +1,12 @@
 package deps
 
 import (
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"krillin-ai/config"
 	"krillin-ai/internal/resourcepath"
 	"krillin-ai/internal/storage"
@@ -17,6 +21,92 @@ import (
 
 	"go.uber.org/zap"
 )
+
+const pinnedYtDlpVersion = "2026.12.18.232715"
+
+// Official SHA-256 pins verified against GitHub release checksums/digests and ModelScope file metadata.
+var pinnedDependencySHA256 = map[string]string{
+	// yt-dlp 2026.12.18.232715
+	"https://github.com/yt-dlp/yt-dlp-nightly-builds/releases/download/2026.12.18.232715/yt-dlp_linux":         "518a0e9b76f047eb12c4a08446e56a9c9e8ab8e1d277ec1e0fba635e54eb651f",
+	"https://github.com/yt-dlp/yt-dlp-nightly-builds/releases/download/2026.12.18.232715/yt-dlp_linux_aarch64": "dbdc724775dd24d83f6d762ee1c4e3c1c8d5d9538e1a147b734c50e1740f3589",
+	"https://github.com/yt-dlp/yt-dlp-nightly-builds/releases/download/2026.12.18.232715/yt-dlp_macos":         "a0ef3577f302b383eb9f05843118c04cd62adf8720d671d1b5bb5c7b4f2b4b72",
+	"https://github.com/yt-dlp/yt-dlp-nightly-builds/releases/download/2026.12.18.232715/yt-dlp.exe":           "a43298ed80e0b3217a8a67a8e2d71a9672075d6c23b48435f8a62a14d1253134",
+	"https://github.com/yt-dlp/yt-dlp-nightly-builds/releases/download/2026.12.18.232715/yt-dlp_arm64.exe":     "30a50afdf3b24700dac74556b21b3a1b0296ca233673c01ecbdd638170e31451",
+	// edge-tts v0.0.1
+	"https://github.com/puji4810/edge-tts-pkg/releases/download/v0.0.1/edge-tts-linux-amd64": "010b575afa533e82baceabfa4dcc32c6f6f8affbdd13236bb40cbbcb092414d1",
+	"https://github.com/puji4810/edge-tts-pkg/releases/download/v0.0.1/edge-tts-linux-arm64": "da7a79dc07868516cb1084190fa4371a5d906747f10948b07bd86a9f59ec156f",
+	"https://github.com/puji4810/edge-tts-pkg/releases/download/v0.0.1/edge-tts-macos-apple": "16c97718e6dc26ef53c38e6b70f2efbfbe01266c594806baadd9f41ce675f3a9",
+	"https://github.com/puji4810/edge-tts-pkg/releases/download/v0.0.1/edge-tts-macos-intel": "089d6a975adc812fa79300bfa5c27a3d3d654df11fd3aef6abe1a246c2d8fe98",
+	"https://github.com/puji4810/edge-tts-pkg/releases/download/v0.0.1/edge-tts-windows.exe": "496094bc802fe670dfdeedf479ddee7892dde096e61b26f13532c451ffd7a455",
+	// ModelScope KrillinAI_dependency_cn
+	"https://modelscope.cn/models/Maranello/KrillinAI_dependency_cn/resolve/master/ffmpeg-6.1-linux-64.zip":               "8bb4a27f5fd02f3dd9a5e75c9eddf6ace1d50a08929ee0d20bbf17eb467fb711",
+	"https://modelscope.cn/models/Maranello/KrillinAI_dependency_cn/resolve/master/ffmpeg-6.1-macos-64.zip":               "ffcd56ce5ef50c4d36d675b0ee80674f5a0869f94746460ff5d058a33cbd3128",
+	"https://modelscope.cn/models/Maranello/KrillinAI_dependency_cn/resolve/master/ffmpeg-6.1-win-64.zip":                 "b0fb4bcef9d4b5f7a77d2e4854f80d4ce3e43809bc29fd1f97caa1b467f96993",
+	"https://modelscope.cn/models/Maranello/KrillinAI_dependency_cn/resolve/master/ffprobe-6.1-linux-64.zip":              "cb690c360042b51d9e901db2b0185c585330c1067b5c5edf0b6a5e26e0375e2a",
+	"https://modelscope.cn/models/Maranello/KrillinAI_dependency_cn/resolve/master/ffprobe-6.1-macos-64.zip":              "878ab8787ca6c48a11cb668c01d544be4c1bf655637d719cdf3b3179841545f2",
+	"https://modelscope.cn/models/Maranello/KrillinAI_dependency_cn/resolve/master/ffprobe-6.1-win-64.zip":                "3c0ea2856cf65edff23a2d4e76b1ceabba65fe8b1bed684ee2eeba24aa9427c3",
+	"https://modelscope.cn/models/Maranello/KrillinAI_dependency_cn/resolve/master/Faster-Whisper-XXL_r192.3.1_linux.zip": "f01cf0cb30593e5b47e746dae1b536440f374fd6074fe108b1d407cc7db2f139",
+	"https://modelscope.cn/models/Maranello/KrillinAI_dependency_cn/resolve/master/Faster-Whisper-XXL_r194.5_windows.zip": "a329a8e079e971a40fb8b133773d8bcb316a2ce253f0ff7008d996f308f14877",
+	"https://modelscope.cn/models/Maranello/KrillinAI_dependency_cn/resolve/master/faster-whisper-tiny.zip":               "8870b31777025e654120c605b7f4520d91efaf25dddf69221e52a5b43d9c628e",
+	"https://modelscope.cn/models/Maranello/KrillinAI_dependency_cn/resolve/master/faster-whisper-medium.zip":             "8da24040b3efe4e2293aaabd0860ce4c16cf178571e800522f183d4b47850673",
+	"https://modelscope.cn/models/Maranello/KrillinAI_dependency_cn/resolve/master/faster-whisper-large-v2.zip":           "715da20a8ed696d08cdf1c3fb550fff87bc47500311a0d3a5438db913c011c46",
+	"https://modelscope.cn/models/Maranello/KrillinAI_dependency_cn/resolve/master/whispercpp-windows-cuda.zip":           "d95fda2f89728a76972143aac800927aa8bda2dcbca9a1dbb3a9b58c44eb1f60",
+	"https://modelscope.cn/models/Maranello/KrillinAI_dependency_cn/resolve/master/whisperkit-large-v2.zip":               "033c24fc20a432886a26aa8bc90de42bd5948654f131cecb60d5668b20dbb1cb",
+}
+
+func computeFileSHA256(path string) (string, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
+}
+
+func downloadPinnedDependency(url, destPath, proxy string) error {
+	return downloadAndVerifySHA256(url, destPath, proxy, util.DownloadFile)
+}
+
+func downloadAndVerifySHA256(url, destPath, proxy string, downloader func(string, string, string) error) error {
+	expected, ok := pinnedDependencySHA256[url]
+	if !ok || len(expected) != 64 {
+		return fmt.Errorf("refusing to download unpinned dependency URL: %s", url)
+	}
+	tmpFile, err := os.CreateTemp(filepath.Dir(destPath), filepath.Base(destPath)+".*.partial")
+	if err != nil {
+		return fmt.Errorf("failed to create temporary download file: %w", err)
+	}
+	partial := tmpFile.Name()
+	if err := tmpFile.Close(); err != nil {
+		_ = os.Remove(partial)
+		return fmt.Errorf("failed to close temporary download file: %w", err)
+	}
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.Remove(partial)
+		}
+	}()
+	if err := downloader(url, partial, proxy); err != nil {
+		return err
+	}
+	actual, err := computeFileSHA256(partial)
+	if err != nil {
+		return fmt.Errorf("failed to hash downloaded dependency: %w", err)
+	}
+	if subtle.ConstantTimeCompare([]byte(actual), []byte(expected)) != 1 {
+		return fmt.Errorf("dependency SHA-256 mismatch for %s: expected %s, got %s", url, expected, actual)
+	}
+	if err := os.Rename(partial, destPath); err != nil {
+		return fmt.Errorf("failed to move verified dependency into place: %w", err)
+	}
+	cleanup = false
+	return nil
+}
 
 func CheckDependency() error {
 	if err := CheckCoreDependencies(); err != nil {
@@ -234,7 +324,7 @@ func checkAndDownloadFfmpeg() error {
 
 	// 下载
 	ffmpegDownloadPath := "./bin/ffmpeg.zip"
-	err = util.DownloadFile(ffmpegURL, ffmpegDownloadPath, config.Snapshot().App.Proxy)
+	err = downloadPinnedDependency(ffmpegURL, ffmpegDownloadPath, config.Snapshot().App.Proxy)
 	if err != nil {
 		log.GetLogger().Error("下载ffmpeg失败", zap.Error(err))
 		return err
@@ -303,7 +393,7 @@ func checkAndDownloadFfprobe() error {
 
 	// 下载
 	ffprobeDownloadPath := "./bin/ffprobe.zip"
-	err = util.DownloadFile(ffprobeURL, ffprobeDownloadPath, config.Snapshot().App.Proxy)
+	err = downloadPinnedDependency(ffprobeURL, ffprobeDownloadPath, config.Snapshot().App.Proxy)
 	if err != nil {
 		log.GetLogger().Error("下载ffprobe失败", zap.Error(err))
 		return err
@@ -340,31 +430,33 @@ func checkAndDownloadYtDlp() error {
 }
 
 type ytdlpDependencyEnv struct {
-	goos          string
-	goarch        string
-	proxy         string
-	lastCheckPath string
-	now           func() time.Time
-	lookPath      func(string) (string, error)
-	stat          func(string) (os.FileInfo, error)
-	mkdirAll      func(string, os.FileMode) error
-	downloadFile  func(string, string, string) error
-	chmod         func(string, os.FileMode) error
-	runCommand    func(string, ...string) ([]byte, error)
+	goos            string
+	goarch          string
+	proxy           string
+	lastCheckPath   string
+	allowSelfUpdate bool
+	now             func() time.Time
+	lookPath        func(string) (string, error)
+	stat            func(string) (os.FileInfo, error)
+	mkdirAll        func(string, os.FileMode) error
+	downloadFile    func(string, string, string) error
+	chmod           func(string, os.FileMode) error
+	runCommand      func(string, ...string) ([]byte, error)
 }
 
 func defaultYtDlpDependencyEnv() ytdlpDependencyEnv {
 	return ytdlpDependencyEnv{
-		goos:          runtime.GOOS,
-		goarch:        runtime.GOARCH,
-		proxy:         config.Snapshot().App.Proxy,
-		lastCheckPath: filepath.Join("bin", ".yt-dlp-last-check"),
-		now:           time.Now,
-		lookPath:      exec.LookPath,
-		stat:          os.Stat,
-		mkdirAll:      os.MkdirAll,
-		downloadFile:  util.DownloadFile,
-		chmod:         os.Chmod,
+		goos:            runtime.GOOS,
+		goarch:          runtime.GOARCH,
+		proxy:           config.Snapshot().App.Proxy,
+		lastCheckPath:   filepath.Join("bin", ".yt-dlp-last-check"),
+		allowSelfUpdate: os.Getenv("KRILLINAI_ALLOW_YTDLP_SELF_UPDATE") == "1",
+		now:             time.Now,
+		lookPath:        exec.LookPath,
+		stat:            os.Stat,
+		mkdirAll:        os.MkdirAll,
+		downloadFile:    downloadPinnedDependency,
+		chmod:           os.Chmod,
 		runCommand: func(name string, args ...string) ([]byte, error) {
 			return exec.Command(name, args...).CombinedOutput()
 		},
@@ -374,11 +466,11 @@ func defaultYtDlpDependencyEnv() ytdlpDependencyEnv {
 func resolveYtDlpDependency(env ytdlpDependencyEnv) (string, error) {
 	if path, err := env.lookPath("yt-dlp"); err == nil {
 		log.GetLogger().Info("已找到yt-dlp")
-		if recentlyCheckedYtDlp(env) {
+		if !env.allowSelfUpdate || recentlyCheckedYtDlp(env) {
 			return "yt-dlp", nil
 		}
 		if err = updateYtDlpBinary(env, path); err != nil {
-			log.GetLogger().Warn("系统yt-dlp自更新失败，将下载stable最新版到本地bin", zap.Error(err))
+			log.GetLogger().Warn("系统yt-dlp自更新失败，将下载固定版本到本地bin", zap.Error(err))
 			ytdlpBinFilePath := ytDlpBundledPath(env.goos)
 			if err = env.mkdirAll("./bin", 0755); err != nil {
 				log.GetLogger().Error("创建./bin目录失败", zap.Error(err))
@@ -397,11 +489,11 @@ func resolveYtDlpDependency(env ytdlpDependencyEnv) (string, error) {
 	ytdlpBinFilePath := ytDlpBundledPath(env.goos)
 	if _, err := env.stat(ytdlpBinFilePath); err == nil {
 		log.GetLogger().Info("已找到ytdlp")
-		if recentlyCheckedYtDlp(env) {
+		if !env.allowSelfUpdate || recentlyCheckedYtDlp(env) {
 			return ytdlpBinFilePath, nil
 		}
 		if err := updateYtDlpBinary(env, ytdlpBinFilePath); err != nil {
-			log.GetLogger().Warn("yt-dlp自更新失败，将下载stable最新版覆盖", zap.Error(err))
+			log.GetLogger().Warn("yt-dlp自更新失败，将下载固定版本覆盖", zap.Error(err))
 			if err = downloadLatestYtDlp(env, ytdlpBinFilePath); err != nil {
 				return "", err
 			}
@@ -492,7 +584,7 @@ func ytDlpBundledPath(goos string) string {
 }
 
 func latestYtDlpStableURL(goos, goarch string) (string, error) {
-	const base = "https://github.com/yt-dlp/yt-dlp/releases/latest/download/"
+	const base = "https://github.com/yt-dlp/yt-dlp-nightly-builds/releases/download/" + pinnedYtDlpVersion + "/"
 	switch goos {
 	case "linux":
 		if goarch == "arm64" {
@@ -538,7 +630,7 @@ func checkFasterWhisper() error {
 		} else {
 			downloadUrl = "https://modelscope.cn/models/Maranello/KrillinAI_dependency_cn/resolve/master/Faster-Whisper-XXL_r192.3.1_linux.zip"
 		}
-		err = util.DownloadFile(downloadUrl, "./bin/faster-whisper.zip", config.Snapshot().App.Proxy)
+		err = downloadPinnedDependency(downloadUrl, "./bin/faster-whisper.zip", config.Snapshot().App.Proxy)
 		if err != nil {
 			log.GetLogger().Error("下载faster-whisper失败", zap.Error(err))
 			return err
@@ -677,7 +769,7 @@ func checkWhispercpp() error {
 			downloadUrl = "https://modelscope.cn/models/Maranello/KrillinAI_dependency_cn/resolve/master/whispercpp-windows-cuda.zip"
 		}
 		zipFilePath := filepath.Join("bin", "whispercpp-windows-cuda.zip")
-		err = util.DownloadFile(downloadUrl, zipFilePath, config.Snapshot().App.Proxy)
+		err = downloadPinnedDependency(downloadUrl, zipFilePath, config.Snapshot().App.Proxy)
 		if err != nil {
 			log.GetLogger().Error("下载whispercpp失败", zap.Error(err))
 			return err
@@ -723,7 +815,7 @@ func checkModel(whisperType string) error {
 			// 下载
 			log.GetLogger().Info(fmt.Sprintf("没有找到模型文件%s,即将开始自动下载", modelPath))
 			downloadUrl := fmt.Sprintf("https://modelscope.cn/models/Maranello/KrillinAI_dependency_cn/resolve/master/faster-whisper-%s.zip", model)
-			err = util.DownloadFile(downloadUrl, fmt.Sprintf("./models/faster-whisper-%s.zip", model), snap.App.Proxy)
+			err = downloadPinnedDependency(downloadUrl, fmt.Sprintf("./models/faster-whisper-%s.zip", model), snap.App.Proxy)
 			if err != nil {
 				log.GetLogger().Error("下载fasterwhisper模型失败", zap.Error(err))
 				return err
@@ -760,7 +852,7 @@ func checkModel(whisperType string) error {
 		if _, err = os.Stat(modelPath); os.IsNotExist(err) {
 			log.GetLogger().Info(fmt.Sprintf("没有找到whisper.cpp模型%s,即将开始自动下载", modelPath))
 			downloadUrl := fmt.Sprintf("https://gitcode.com/hf_mirrors/ai-gitcode/whisper.cpp/blob/main/ggml-%s.bin", model)
-			err = util.DownloadFile(downloadUrl, fmt.Sprintf("./models/whispercpp/ggml-%s.bin", model), snap.App.Proxy)
+			err = downloadPinnedDependency(downloadUrl, fmt.Sprintf("./models/whispercpp/ggml-%s.bin", model), snap.App.Proxy)
 			if err != nil {
 				log.GetLogger().Info("下载whisper.cpp模型失败", zap.Error(err))
 				return err
@@ -774,7 +866,7 @@ func checkModel(whisperType string) error {
 		if len(files) == 0 {
 			log.GetLogger().Info("没有找到whisperkit模型，即将开始自动下载")
 			downloadUrl := "https://modelscope.cn/models/Maranello/KrillinAI_dependency_cn/resolve/master/whisperkit-large-v2.zip"
-			err = util.DownloadFile(downloadUrl, "./models/whisperkit/openai_whisper-large-v2.zip", snap.App.Proxy)
+			err = downloadPinnedDependency(downloadUrl, "./models/whisperkit/openai_whisper-large-v2.zip", snap.App.Proxy)
 			if err != nil {
 				log.GetLogger().Info("下载whisperkit模型失败", zap.Error(err))
 				return err
@@ -843,7 +935,7 @@ func checkEdgeTts() error {
 		log.GetLogger().Error("不支持你当前的操作系统", zap.String("当前系统", runtime.GOOS))
 		return fmt.Errorf("unsupported OS: %s", runtime.GOOS)
 	}
-	err = util.DownloadFile(downloadUrl, EdgeTtsBinFilePath, config.Snapshot().App.Proxy)
+	err = downloadPinnedDependency(downloadUrl, EdgeTtsBinFilePath, config.Snapshot().App.Proxy)
 	if err != nil {
 		log.GetLogger().Error("下载edge-tts失败", zap.Error(err))
 		return err

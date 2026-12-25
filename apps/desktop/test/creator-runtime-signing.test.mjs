@@ -12,14 +12,17 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { verifyCreatorRuntime } from '../scripts/creator-runtime-contract.mjs';
 import { verifyCreatorRuntimeBuild } from '../scripts/creator-runtime-build.mjs';
 import { createKrillinBuildFixture, runtimeBuildMetadata } from './helpers/krillinai-build.mjs';
+import { verifyCodexRuntime } from '../scripts/codex-runtime-contract.mjs';
 import { verifyStickmanRuntime } from '../scripts/stickman-runtime-contract.mjs';
 import {
   signDaemonRuntimeBundle,
   signCreatorRuntimeBundle,
+  signCodexRuntimeBundle,
   signStickmanRuntimeBundle,
   signRemotionComponent,
   normalizeRemotionLibraryPaths,
-  updateManifestHashes
+  updateManifestHashes,
+  recordCodexSigningHashes
 } from '../scripts/sign-creator-runtime-after-pack.mjs';
 
 const temporaryDirectories = [];
@@ -251,6 +254,100 @@ describe('Creator Runtime Developer ID signing', () => {
       'Developer ID Application: Junxi YIN (NVRH5R5DJ5)',
       '/tmp/release.keychain'
     );
+  });
+
+  it('signs packaged Codex Runtime binaries without mutating unsigned pins', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'opencreator-codex-signing-'));
+    temporaryDirectories.push(root);
+    const appOutDir = join(root, 'mac-arm64');
+    const codexRoot = join(appOutDir, 'OpenCreator.app', 'Contents', 'Resources', 'codex-runtime');
+    const binaryPath = join(codexRoot, 'bin', 'codex');
+    const protocolFile = join(codexRoot, 'protocol', 'v0_149_0', 'typescript', 'v2', 'Turn.ts');
+    mkdirSync(dirname(binaryPath), { recursive: true });
+    mkdirSync(dirname(protocolFile), { recursive: true });
+    writeFileSync(binaryPath, 'unsigned-codex');
+    writeFileSync(protocolFile, 'export type Turn = {};\n');
+    const protocolHash = hashFile(protocolFile);
+    writeFileSync(join(codexRoot, 'protocol', 'v0_149_0', 'metadata.ts'), 'export const v = 1;\n');
+    writeFileSync(join(codexRoot, 'protocol', 'v0_149_0', 'protocol-manifest.json'), JSON.stringify({
+      sourceTag: 'rust-v0.149.0',
+      sourceCommit: '758ef40f50c1a458425c7cfbf1eb12cbc07af0b0',
+      aggregateSha256: protocolHash,
+      files: { 'typescript/v2/Turn.ts': protocolHash }
+    }));
+    const unsignedSha = hashFile(binaryPath);
+    writeFileSync(join(codexRoot, 'manifest.json'), JSON.stringify({
+      schemaVersion: 1,
+      runtime: 'codex',
+      version: '0.149.0',
+      tag: 'rust-v0.149.0',
+      commit: '758ef40f50c1a458425c7cfbf1eb12cbc07af0b0',
+      platform: 'darwin',
+      arch: 'arm64',
+      officialAsset: 'https://example.test/codex.tar.gz',
+      sourcePackage: 'npm:@openai/codex@0.149.0-darwin-arm64',
+      sourceArchive: { url: 'https://example.test/codex.tgz', integrity: `sha512-${'A'.repeat(86)}==`, vendorPath: 'package/vendor' },
+      binary: { relativePath: 'bin/codex', sha256: unsignedSha },
+      appServerProtocol: { sourceVersion: 'v0_149_0', relativePath: 'protocol/v0_149_0', schemaSha256: protocolHash },
+      resources: [{ path: 'bin/codex', sha256: unsignedSha, kind: 'executable' }],
+      builtAt: '2026-08-21T00:00:00.000Z'
+    }));
+
+    const verifyRuntime = vi.fn(verifyCodexRuntime);
+    const failingSignBinary = vi.fn(() => {
+      throw new Error('codesign failed');
+    });
+    await expect(signCodexRuntimeBundle(createContext(appOutDir), {
+      env: signingEnv(),
+      findIdentity: () => 'Developer ID Application: Junxi YIN (NVRH5R5DJ5)',
+      findBinaries: () => [binaryPath],
+      verifyRuntime,
+      signBinary: failingSignBinary
+    })).rejects.toThrow(/codesign failed/);
+    const untouchedManifest = JSON.parse(readFileSync(join(codexRoot, 'manifest.json'), 'utf8'));
+    expect(untouchedManifest.codexSigning).toBeUndefined();
+    expect(untouchedManifest.binary.sha256).toBe(unsignedSha);
+
+    const signBinary = vi.fn(path => writeFileSync(path, Buffer.concat([readFileSync(path), Buffer.from('-signed')])));
+    verifyRuntime.mockClear();
+    await signCodexRuntimeBundle(createContext(appOutDir), {
+      env: signingEnv(),
+      findIdentity: () => 'Developer ID Application: Junxi YIN (NVRH5R5DJ5)',
+      findBinaries: () => [binaryPath],
+      verifyRuntime,
+      signBinary
+    });
+
+    expect(signBinary).toHaveBeenCalledTimes(1);
+    expect(verifyRuntime).toHaveBeenNthCalledWith(1, codexRoot, 'darwin', 'arm64');
+    expect(verifyRuntime).toHaveBeenNthCalledWith(2, codexRoot, 'darwin', 'arm64', { allowSigned: true });
+    expect(() => verifyCodexRuntime(codexRoot, 'darwin', 'arm64')).toThrow(/signed artifacts are not allowed/i);
+    const signedManifest = verifyCodexRuntime(codexRoot, 'darwin', 'arm64', { allowSigned: true });
+    expect(signedManifest.binary.sha256).toBe(unsignedSha);
+    expect(signedManifest.codexSigning.resources['bin/codex']).toEqual({
+      unsignedSha256: unsignedSha,
+      signedSha256: hashFile(binaryPath)
+    });
+    expect(() => recordCodexSigningHashes(codexRoot, [binaryPath])).toThrow(/already signed/i);
+
+    const resignBinary = vi.fn();
+    await expect(signCodexRuntimeBundle(createContext(appOutDir), {
+      env: signingEnv(),
+      findIdentity: () => 'Developer ID Application: Junxi YIN (NVRH5R5DJ5)',
+      findBinaries: () => [binaryPath],
+      signBinary: resignBinary
+    })).rejects.toThrow(/signed artifacts are not allowed/i);
+    expect(resignBinary).not.toHaveBeenCalled();
+
+    const undeclaredRoot = join(root, 'undeclared');
+    mkdirSync(undeclaredRoot, { recursive: true });
+    writeFileSync(join(undeclaredRoot, 'manifest.json'), JSON.stringify({
+      resources: [{ path: 'bin/codex', sha256: unsignedSha, kind: 'executable' }]
+    }));
+    const undeclaredBinary = join(undeclaredRoot, 'bin', 'extra');
+    mkdirSync(dirname(undeclaredBinary), { recursive: true });
+    writeFileSync(undeclaredBinary, 'extra');
+    expect(() => recordCodexSigningHashes(undeclaredRoot, [undeclaredBinary])).toThrow(/absent from its manifest/i);
   });
 });
 

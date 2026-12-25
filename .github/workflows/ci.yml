@@ -17,7 +17,6 @@ concurrency:
 
 jobs:
   classify:
-    if: github.event_name != 'push' || !contains(github.event.head_commit.message, '[package only]')
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
@@ -107,7 +106,7 @@ jobs:
           test -f /usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc
       - run: pnpm install --frozen-lockfile
       - name: Audit high severity dependencies
-        run: pnpm audit --audit-level high --ignore-registry-errors
+        run: pnpm audit --audit-level high
         timeout-minutes: 5
       - run: pnpm templates:ci
       - run: pnpm krillinai:test

@@ -97,6 +97,32 @@ describe('Codex Runtime package contract', () => {
       protocolRoot: fixture.protocolRoot
     })).toThrow(/cache is missing in offline mode/i);
   });
+
+  it('requires allowSigned and preserves unsigned pins when codexSigning is recorded', () => {
+    const fixture = createFixture();
+    const result = stageCodexRuntime(fixture);
+    const manifestPath = join(result.outputRoot, 'manifest.json');
+    const binaryPath = join(result.outputRoot, 'bin', executableName());
+    const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
+    const unsignedSha = manifest.binary.sha256;
+    writeFileSync(binaryPath, Buffer.concat([readFileSync(binaryPath), Buffer.from('-signed')]));
+    const signedSha = sha256(readFileSync(binaryPath));
+    manifest.codexSigning = {
+      resources: {
+        [`bin/${executableName()}`]: { unsignedSha256: unsignedSha, signedSha256: signedSha }
+      }
+    };
+    writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
+
+    expect(() => verifyCodexRuntime(result.outputRoot, process.platform, process.arch))
+      .toThrow(/signed artifacts are not allowed/i);
+    expect(verifyCodexRuntime(result.outputRoot, process.platform, process.arch, { allowSigned: true }).binary.sha256)
+      .toBe(unsignedSha);
+
+    writeFileSync(binaryPath, 'tampered-after-sign');
+    expect(() => verifyCodexRuntime(result.outputRoot, process.platform, process.arch, { allowSigned: true }))
+      .toThrow(/signed resource hash mismatch/i);
+  });
 });
 
 function createFixture() {

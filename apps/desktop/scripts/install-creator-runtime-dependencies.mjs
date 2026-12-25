@@ -45,12 +45,22 @@ if (release === undefined) {
   );
 }
 
+const allowFloatingYtDlp = process.env.OPENCREATOR_YTDLP_ALLOW_FLOATING === '1';
 release.ytDlp = resolveYtDlpRelease({
   readText: readReleaseText,
   offline,
-  cached: offline ? readCachedYtDlpRelease() : undefined
+  cached: offline ? readCachedYtDlpRelease() : undefined,
+  allowFloatingNightly: allowFloatingYtDlp
 });
-console.log(`[creator-runtime] ${offline ? 'Using offline cached' : 'Resolved latest nightly'} yt-dlp ${release.ytDlp.version}`);
+console.log(
+  `[creator-runtime] ${
+    offline
+      ? 'Using offline cached'
+      : allowFloatingYtDlp
+        ? 'Resolved floating nightly'
+        : 'Using pinned'
+  } yt-dlp ${release.ytDlp.version}`
+);
 
 mkdirSync(outputRoot, { recursive: true });
 const installed = {};

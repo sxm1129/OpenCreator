@@ -22,6 +22,11 @@ on:
         description: 仅 target=publish 时使用的现有发布标签（保留标签和候选安装包）
         required: false
         type: string
+      allow_unsigned_windows:
+        description: 仅内部测试时显式允许 Windows 未签名安装包（默认 false，正式发布要求 Authenticode 签名）
+        required: false
+        default: false
+        type: boolean
   push:
     tags:
       - 'v*'
@@ -47,6 +52,7 @@ jobs:
       reuse-linux: ${{ steps.candidate-plan.outputs.reuse-linux }}
       release-tag: ${{ steps.release-target.outputs.tag }}
       release-sha: ${{ steps.release-target.outputs.sha }}
+      windows-artifact: ${{ steps.release-matrix.outputs.windows-artifact }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -82,10 +88,16 @@ jobs:
         shell: bash
         env:
           TARGET: ${{ inputs.target || 'all' }}
+          ALLOW_UNSIGNED_WINDOWS: ${{ inputs.allow_unsigned_windows || false }}
         run: |
+          if [[ "$ALLOW_UNSIGNED_WINDOWS" == "true" ]]; then
+            win_artifact="opencreator-desktop-windows-x64-unsigned"
+          else
+            win_artifact="opencreator-desktop-windows-x64"
+          fi
           case "$TARGET" in
             all|publish)
-              matrix='{"include":[{"name":"macos-x64","os":"macos-15-intel","platform":"darwin","arch":"x64","artifact":"opencreator-desktop-macos-x64"},{"name":"macos-arm64","os":"macos-15","platform":"darwin","arch":"arm64","artifact":"opencreator-desktop-macos-arm64"},{"name":"windows-x64","os":"windows-latest","platform":"win32","arch":"x64","artifact":"opencreator-desktop-windows-x64-unsigned"}]}'
+              matrix="{\"include\":[{\"name\":\"macos-x64\",\"os\":\"macos-15-intel\",\"platform\":\"darwin\",\"arch\":\"x64\",\"artifact\":\"opencreator-desktop-macos-x64\"},{\"name\":\"macos-arm64\",\"os\":\"macos-15\",\"platform\":\"darwin\",\"arch\":\"arm64\",\"artifact\":\"opencreator-desktop-macos-arm64\"},{\"name\":\"windows-x64\",\"os\":\"windows-latest\",\"platform\":\"win32\",\"arch\":\"x64\",\"artifact\":\"$win_artifact\"}]}"
               ;;
             macos-x64)
               matrix='{"include":[{"name":"macos-x64","os":"macos-15-intel","platform":"darwin","arch":"x64","artifact":"opencreator-desktop-macos-x64"}]}'
@@ -94,14 +106,38 @@ jobs:
               matrix='{"include":[{"name":"macos-arm64","os":"macos-15","platform":"darwin","arch":"arm64","artifact":"opencreator-desktop-macos-arm64"}]}'
               ;;
             windows-x64)
-              matrix='{"include":[{"name":"windows-x64","os":"windows-latest","platform":"win32","arch":"x64","artifact":"opencreator-desktop-windows-x64-unsigned"}]}'
+              matrix="{\"include\":[{\"name\":\"windows-x64\",\"os\":\"windows-latest\",\"platform\":\"win32\",\"arch\":\"x64\",\"artifact\":\"$win_artifact\"}]}"
               ;;
             *)
               echo "::error::不支持的 Desktop 构建目标：$TARGET"
               exit 1
               ;;
           esac
+          echo "windows-artifact=$win_artifact" >> "$GITHUB_OUTPUT"
           echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
+      - name: 校验同一提交的 CI 已通过
+        if: github.event_name == 'workflow_dispatch' && inputs.target != 'publish'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TARGET_SHA: ${{ steps.release-target.outputs.sha }}
+        shell: bash
+        run: |
+          passing_run="$(
+            gh run list \
+              --repo "$GH_REPO" \
+              --workflow ci.yml \
+              --commit "$TARGET_SHA" \
+              --status completed \
+              --limit 20 \
+              --json databaseId,conclusion,createdAt \
+              --jq '(sort_by(.createdAt) | reverse | .[0] // empty) | select(.conclusion == "success") | .databaseId // empty'
+          )"
+          if [[ -z "$passing_run" ]]; then
+            echo "::error::提交 $TARGET_SHA 尚未有通过的 ci.yml 运行，拒绝打包发布候选。"
+            exit 1
+          fi
+          echo "已确认 CI 通过运行：$passing_run ($TARGET_SHA)"
       - name: 选择可复用安装包并规划缺失平台
         id: candidate-plan
         env:
@@ -140,6 +176,9 @@ jobs:
   package:
     if: github.event_name == 'workflow_dispatch' && inputs.target != 'publish' && needs.verify.outputs.build-required == 'true'
     needs: verify
+    permissions:
+      actions: read
+      contents: read
     timeout-minutes: 90
     strategy:
       fail-fast: true
@@ -231,7 +270,7 @@ jobs:
       - uses: actions/cache@v4
         with:
           path: .runtime/vendor/stickman-runtime/${{ matrix.platform }}-${{ matrix.arch }}
-          key: stickman-browser-${{ runner.os }}-${{ matrix.arch }}-${{ hashFiles('apps/desktop/scripts/prepare-stickman-runtime.mjs') }}
+          key: stickman-browser-${{ runner.os }}-${{ matrix.arch }}-${{ hashFiles('apps/desktop/scripts/prepare-stickman-runtime.mjs', 'apps/desktop/scripts/stickman-browser-download.mjs') }}
       - uses: actions/cache@v4
         with:
           path: |
@@ -269,13 +308,35 @@ jobs:
           APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           OPENCREATOR_APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-      - name: 生成 Windows 未签名安装包
+      - name: 生成 Windows 安装包
         if: matrix.platform == 'win32'
-        run: pnpm desktop:dist
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "$ALLOW_UNSIGNED_WINDOWS" != "true" ]]; then
+            missing=()
+            for name in WIN_CSC_LINK WIN_CSC_KEY_PASSWORD; do
+              if [[ -z "${!name}" ]]; then
+                missing+=("$name")
+              fi
+            done
+            if (( ${#missing[@]} > 0 )); then
+              echo "::error::release Environment 缺少 Windows 签名 Secret：${missing[*]}（如仅为内部测试，请显式设置 allow_unsigned_windows=true）"
+              exit 1
+            fi
+            pnpm desktop:release
+          else
+            unset WIN_CSC_LINK WIN_CSC_KEY_PASSWORD CSC_LINK CSC_KEY_PASSWORD
+            pnpm desktop:dist
+          fi
         env:
           GH_TOKEN: ${{ github.token }}
           OPENCREATOR_DESKTOP_TARGET_PLATFORM: ${{ matrix.platform }}
           OPENCREATOR_DESKTOP_TARGET_ARCH: ${{ matrix.arch }}
+          ALLOW_UNSIGNED_WINDOWS: ${{ inputs.allow_unsigned_windows || false }}
+          OPENCREATOR_ALLOW_UNSIGNED_WINDOWS: ${{ inputs.allow_unsigned_windows && '1' || '0' }}
+          WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
+          WIN_CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
       - name: 生成 KrillinAI Server 与 CLI 独立发布包
         run: pnpm krillinai:package
         env:
@@ -368,6 +429,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
+          EXPECTED_WINDOWS_ARTIFACT: ${{ needs.verify.outputs.windows-artifact }}
         run: |
           gh api "repos/$GH_REPO/actions/runs/$GITHUB_RUN_ID/artifacts?per_page=100" > candidate-artifacts.json
           node --input-type=module <<'NODE'
@@ -375,7 +437,7 @@ jobs:
             const available = new Set(JSON.parse(readFileSync('candidate-artifacts.json', 'utf8')).artifacts
               .filter(artifact => !artifact.expired).map(artifact => artifact.name));
             const expected = ['opencreator-desktop-macos-x64', 'opencreator-desktop-macos-arm64',
-              'opencreator-desktop-windows-x64-unsigned', 'krillinai-release-macos-x64',
+              process.env.EXPECTED_WINDOWS_ARTIFACT, 'krillinai-release-macos-x64',
               'krillinai-release-macos-arm64', 'krillinai-release-windows-x64', 'krillinai-release-linux'];
             for (const name of expected) if (!available.has(name)) throw new Error(`Missing release artifact: ${name}`);
           NODE
@@ -386,6 +448,7 @@ jobs:
           CANDIDATE_REPOSITORY: ${{ github.repository }}
           CANDIDATE_BUILD_INPUT_DIGEST: ${{ steps.build-input.outputs.digest }}
           REUSED_FROM_RUN_ID: ${{ inputs.reuse_run_id }}
+          WINDOWS_SIGNED: ${{ !inputs.allow_unsigned_windows }}
         run: |
           node <<'NODE'
             const fs = require("node:fs");
@@ -398,14 +461,16 @@ jobs:
               event: "workflow_dispatch",
               target: "all",
               reusedFromRunId: process.env.REUSED_FROM_RUN_ID || null,
-              validation: "packaging-only"
+              ciVerifiedCommit: process.env.CANDIDATE_SHA,
+              windowsSigned: process.env.WINDOWS_SIGNED === "true",
+              validation: "ci-and-packaging"
             };
             fs.writeFileSync("release-candidate.json", `${JSON.stringify(candidate, null, 2)}\n`);
           NODE
       - name: 上传候选包身份凭据
         uses: actions/upload-artifact@v4
         with:
-          name: opencreator-release-candidate-${{ steps.build-input.outputs.digest }}
+          name: ${{ inputs.allow_unsigned_windows && format('opencreator-release-candidate-unsigned-{0}', steps.build-input.outputs.digest) || format('opencreator-release-candidate-{0}', steps.build-input.outputs.digest) }}
           path: release-candidate.json
           if-no-files-found: error
           retention-days: 90
@@ -438,7 +503,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          CANDIDATE_NAME: opencreator-release-candidate-${{ steps.build-input.outputs.digest }}
+          CANDIDATE_NAME: ${{ inputs.allow_unsigned_windows && format('opencreator-release-candidate-unsigned-{0}', steps.build-input.outputs.digest) || format('opencreator-release-candidate-{0}', steps.build-input.outputs.digest) }}
         shell: bash
         run: |
           candidate_run_id="$(
@@ -490,25 +555,46 @@ jobs:
           run-id: ${{ steps.candidate.outputs.run-id }}
           name: ${{ steps.candidate.outputs.name }}
           path: candidate
-      - name: 校验候选包身份凭据
+      - name: 校验候选包身份凭据与 CI 结果
         env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
           EXPECTED_SHA: ${{ steps.candidate.outputs.sha }}
           EXPECTED_RUN_ID: ${{ steps.candidate.outputs.run-id }}
           EXPECTED_REPOSITORY: ${{ github.repository }}
           EXPECTED_BUILD_INPUT_DIGEST: ${{ steps.build-input.outputs.digest }}
+          ALLOW_UNSIGNED_WINDOWS: ${{ inputs.allow_unsigned_windows || false }}
+        shell: bash
         run: |
           node <<'NODE'
             const fs = require("node:fs");
             const candidate = JSON.parse(fs.readFileSync("candidate/release-candidate.json", "utf8"));
+            const allowUnsigned = process.env.ALLOW_UNSIGNED_WINDOWS === "true";
             const valid = candidate.schemaVersion === 2
               && candidate.commit === process.env.EXPECTED_SHA
               && candidate.buildInputDigest === process.env.EXPECTED_BUILD_INPUT_DIGEST
               && String(candidate.runId) === process.env.EXPECTED_RUN_ID
               && candidate.repository === process.env.EXPECTED_REPOSITORY
               && candidate.event === "workflow_dispatch"
-              && candidate.target === "all";
-            if (!valid) throw new Error("Release candidate provenance does not match this tag");
+              && candidate.target === "all"
+              && candidate.validation === "ci-and-packaging"
+              && (candidate.windowsSigned === true || allowUnsigned);
+            if (!valid) throw new Error("Release candidate provenance, CI verification, or Windows signing policy failed");
           NODE
+          passing_run="$(
+            gh run list \
+              --repo "$GH_REPO" \
+              --workflow ci.yml \
+              --commit "$EXPECTED_SHA" \
+              --status completed \
+              --limit 20 \
+              --json databaseId,conclusion,createdAt \
+              --jq '(sort_by(.createdAt) | reverse | .[0] // empty) | select(.conclusion == "success") | .databaseId // empty'
+          )"
+          if [[ -z "$passing_run" ]]; then
+            echo "::error::候选提交 $EXPECTED_SHA 尚未有通过的 ci.yml 运行，拒绝发布 Release。"
+            exit 1
+          fi
       - name: 校验发布附件并生成下载说明
         env:
           GH_REPO: ${{ github.repository }}

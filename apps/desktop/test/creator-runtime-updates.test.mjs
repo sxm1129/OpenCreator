@@ -3,7 +3,11 @@ import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'n
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { resolveYtDlpRelease } from '../scripts/creator-runtime-releases.mjs';
+import {
+  PINNED_YT_DLP_SHA256,
+  PINNED_YT_DLP_VERSION,
+  resolveYtDlpRelease
+} from '../scripts/creator-runtime-releases.mjs';
 
 const repository = 'https://github.com/yt-dlp/yt-dlp-nightly-builds';
 const latestUrl = 'https://api.github.com/repos/yt-dlp/yt-dlp-nightly-builds/releases/latest';
@@ -24,10 +28,21 @@ function cache(version = oldVersion) {
 }
 
 describe('yt-dlp release discovery', () => {
-  it('resolves a fresh version on every call even when an older release is cached', () => {
+  it('returns the pinned yt-dlp release by default without contacting GitHub', () => {
+    const readText = vi.fn();
+    expect(resolveYtDlpRelease({ readText, cached: cache() })).toEqual({
+      version: PINNED_YT_DLP_VERSION,
+      fileName: 'yt-dlp',
+      url: `${repository}/releases/download/${PINNED_YT_DLP_VERSION}/yt-dlp`,
+      sha256: PINNED_YT_DLP_SHA256
+    });
+    expect(readText).not.toHaveBeenCalled();
+  });
+
+  it('resolves a fresh version on every call when floating nightly is explicitly enabled', () => {
     const readText = vi.fn().mockReturnValueOnce(JSON.stringify(metadata())).mockReturnValueOnce(JSON.stringify(metadata('2026.10.11.233141')));
-    expect(resolveYtDlpRelease({ readText, cached: cache() })).toEqual(asset());
-    expect(resolveYtDlpRelease({ readText, cached: cache(newVersion) })).toEqual(asset('2026.10.11.233141'));
+    expect(resolveYtDlpRelease({ readText, cached: cache(), allowFloatingNightly: true })).toEqual(asset());
+    expect(resolveYtDlpRelease({ readText, cached: cache(newVersion), allowFloatingNightly: true })).toEqual(asset('2026.10.11.233141'));
     expect(readText.mock.calls).toEqual([[latestUrl], [latestUrl]]);
   });
 
@@ -35,7 +50,7 @@ describe('yt-dlp release discovery', () => {
     const release = metadata(); release.assets[0].digest = null;
     const readText = vi.fn().mockReturnValueOnce(JSON.stringify(release))
       .mockReturnValueOnce(`${'a'.repeat(64)}  yt-dlp.exe\r\n${asset().sha256}  yt-dlp\r\n`);
-    expect(resolveYtDlpRelease({ readText })).toEqual(asset());
+    expect(resolveYtDlpRelease({ readText, allowFloatingNightly: true })).toEqual(asset());
     expect(readText).toHaveBeenLastCalledWith(`${repository}/releases/download/${newVersion}/SHA2-256SUMS`);
   });
 
@@ -48,18 +63,18 @@ describe('yt-dlp release discovery', () => {
     release => { release.assets[0].digest = 'sha256:invalid'; }
   ])('rejects invalid release metadata instead of falling back to the cache (%#)', mutate => {
     const release = metadata(); mutate(release);
-    expect(() => resolveYtDlpRelease({ readText: () => JSON.stringify(release), cached: cache() })).toThrow(/yt-dlp/);
+    expect(() => resolveYtDlpRelease({ readText: () => JSON.stringify(release), cached: cache(), allowFloatingNightly: true })).toThrow(/yt-dlp/);
   });
 
   it('fails an online update when discovery is unavailable', () => {
     const readText = vi.fn(() => { throw new Error('network unavailable'); });
-    expect(() => resolveYtDlpRelease({ readText, cached: cache() })).toThrow('network unavailable');
+    expect(() => resolveYtDlpRelease({ readText, cached: cache(), allowFloatingNightly: true })).toThrow('network unavailable');
   });
 
   it('rejects a checksum list without the portable yt-dlp asset', () => {
     const release = metadata(); delete release.assets[0].digest;
     const readText = vi.fn().mockReturnValueOnce(JSON.stringify(release)).mockReturnValueOnce(`${'a'.repeat(64)}  yt-dlp.exe\n`);
-    expect(() => resolveYtDlpRelease({ readText })).toThrow(/SHA-256/);
+    expect(() => resolveYtDlpRelease({ readText, allowFloatingNightly: true })).toThrow(/SHA-256/);
   });
 
   it('uses validated cached release metadata only in explicit offline mode', () => {
@@ -106,6 +121,7 @@ describe('Creator Runtime dependency updates', () => {
     vi.stubEnv('OPENCREATOR_DESKTOP_TARGET_PLATFORM', platform);
     vi.stubEnv('OPENCREATOR_DESKTOP_TARGET_ARCH', 'x64');
     vi.stubEnv('OPENCREATOR_DESKTOP_OFFLINE', '0');
+    vi.stubEnv('OPENCREATOR_YTDLP_ALLOW_FLOATING', '1');
     vi.stubEnv('OPENCREATOR_DOWNLOAD_PROXY', '');
     vi.stubEnv('OPENCREATOR_YT_DLP_PATH', '');
     vi.stubEnv('GH_TOKEN', '');
@@ -250,6 +266,43 @@ describe('Creator Runtime dependency updates', () => {
     await install();
     expect(run).not.toHaveBeenCalled();
     expect(JSON.parse(readFileSync(join(root, 'versions.json'), 'utf8')).dependencies.ytDlp).toEqual(cache());
+  });
+
+  it.each(['', '0', 'true'])('uses the pinned yt-dlp release by default unless OPENCREATOR_YTDLP_ALLOW_FLOATING is strictly 1 (%j)', async flag => {
+    vi.stubEnv('OPENCREATOR_YTDLP_ALLOW_FLOATING', flag);
+    const pinnedUrl = `${repository}/releases/download/${PINNED_YT_DLP_VERSION}/yt-dlp`;
+    vi.doMock('../scripts/creator-runtime-releases.mjs', async importOriginal => {
+      const actual = await importOriginal();
+      return {
+        ...actual,
+        creatorRuntimeReleases: () => ({ [`${platform}-x64`]: structuredClone(fixed) }),
+        resolveYtDlpRelease: options => {
+          expect(options.allowFloatingNightly).toBe(false);
+          return {
+            version: PINNED_YT_DLP_VERSION,
+            fileName: 'yt-dlp',
+            url: pinnedUrl,
+            sha256: digest(contents(PINNED_YT_DLP_VERSION))
+          };
+        }
+      };
+    });
+    run.mockImplementation((command, args) => {
+      expect(command).toBe('curl');
+      expect(args.at(-1)).toBe(pinnedUrl);
+      const output = args[args.indexOf('--output') + 1];
+      writeFileSync(output, contents(PINNED_YT_DLP_VERSION));
+      return '';
+    });
+    await install();
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(readFileSync(join(root, 'yt-dlp'), 'utf8')).toBe(contents(PINNED_YT_DLP_VERSION));
+    expect(JSON.parse(readFileSync(join(root, 'versions.json'), 'utf8')).dependencies.ytDlp).toEqual({
+      version: PINNED_YT_DLP_VERSION,
+      path: 'yt-dlp',
+      source: pinnedUrl,
+      sha256: digest(contents(PINNED_YT_DLP_VERSION))
+    });
   });
 
   it('rejects a corrupted offline download without accessing the network', async () => {

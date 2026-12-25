@@ -18,18 +18,31 @@ export function readCodexRuntimeManifest(path) {
   return manifest;
 }
 
-export function verifyCodexRuntime(root, platform, arch) {
+export function verifyCodexRuntime(root, platform, arch, options = {}) {
+  const allowSigned = options.allowSigned === true;
   const manifestPath = join(root, 'manifest.json');
   const manifest = readCodexRuntimeManifest(manifestPath);
   if (manifest.platform !== platform || manifest.arch !== arch) {
     throw new Error(`Codex Runtime targets ${manifest.platform}/${manifest.arch}, not ${platform}/${arch}`);
+  }
+  const signedResources = manifest.codexSigning?.resources;
+  if (manifest.codexSigning !== undefined && !allowSigned) {
+    throw new Error('Codex Runtime contains a signing record but signed artifacts are not allowed here');
   }
 
   const expected = new Set(['manifest.json']);
   for (const resource of manifest.resources) {
     const path = safePath(root, resource.path);
     assertRegularFile(path, `Codex Runtime resource is missing: ${resource.path}`);
-    if (hashFile(path) !== resource.sha256) {
+    const signed = signedResources?.[resource.path];
+    if (signed !== undefined) {
+      if (signed.unsignedSha256 !== resource.sha256) {
+        throw new Error(`Codex Runtime signing record does not match unsigned pin: ${resource.path}`);
+      }
+      if (hashFile(path) !== signed.signedSha256) {
+        throw new Error(`Codex Runtime signed resource hash mismatch: ${resource.path}`);
+      }
+    } else if (hashFile(path) !== resource.sha256) {
       throw new Error(`Codex Runtime resource hash mismatch: ${resource.path}`);
     }
     expected.add(normalizeRelative(resource.path));
@@ -49,7 +62,12 @@ export function verifyCodexRuntime(root, platform, arch) {
   }
 
   const binary = safePath(root, manifest.binary.relativePath);
-  if (hashFile(binary) !== manifest.binary.sha256) {
+  const signedBinary = signedResources?.[manifest.binary.relativePath];
+  if (signedBinary !== undefined) {
+    if (signedBinary.unsignedSha256 !== manifest.binary.sha256 || hashFile(binary) !== signedBinary.signedSha256) {
+      throw new Error('Codex Runtime signed primary binary hash does not match the manifest');
+    }
+  } else if (hashFile(binary) !== manifest.binary.sha256) {
     throw new Error('Codex Runtime primary binary hash does not match the manifest');
   }
   return manifest;
@@ -88,6 +106,21 @@ function validateManifest(manifest) {
       || !['executable', 'metadata', 'asset'].includes(resource.kind)
     ) {
       throw new Error('Codex Runtime contains an invalid resource record');
+    }
+  }
+  if (manifest.codexSigning !== undefined) {
+    const resources = manifest.codexSigning?.resources;
+    if (resources === null || typeof resources !== 'object' || Array.isArray(resources)) {
+      throw new Error('Codex Runtime signing record is invalid');
+    }
+    for (const [name, entry] of Object.entries(resources)) {
+      if (
+        !manifest.resources.some(resource => resource.path === name)
+        || !isSha256(entry?.unsignedSha256)
+        || !isSha256(entry?.signedSha256)
+      ) {
+        throw new Error(`Codex Runtime signing record is invalid for ${name}`);
+      }
     }
   }
 }

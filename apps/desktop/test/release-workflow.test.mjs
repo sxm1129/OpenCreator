@@ -18,12 +18,13 @@ describe('Desktop release workflow', () => {
     expect(releaseWorkflow).not.toContain('--title "KrillinAI $TAG"');
   });
 
-  it('runs CI on demand, for pull requests, and for master pushes', () => {
+  it('runs CI on demand, for pull requests, and for every master push without skip tags', () => {
     expect(ciWorkflow).toContain('workflow_dispatch:');
     expect(ciWorkflow).toContain('pull_request:');
     expect(ciWorkflow).toContain('\n  push:');
     expect(ciWorkflow).toContain('      - master');
     expect(ciWorkflow).toContain('cancel-in-progress: true');
+    expect(ciWorkflow).not.toContain('[package only]');
     expect(ciWorkflow).toContain('classify:');
     expect(ciWorkflow).toContain('release-checks:');
     expect(ciWorkflow).toContain('unit:');
@@ -35,10 +36,14 @@ describe('Desktop release workflow', () => {
     expect(ciWorkflow).toContain('name: Prepare generated build inputs');
   });
 
-  it('runs the network audit before expensive verification steps', () => {
-    const auditCommand =
-      'pnpm audit --audit-level high --ignore-registry-errors';
-    expect(ciWorkflow).toContain(auditCommand);
+  it('runs a fail-closed dependency audit before expensive verification steps', () => {
+    const auditCommand = 'pnpm audit --audit-level high';
+    const auditStep = ciWorkflow.split('- name: Audit high severity dependencies')[1]
+      .split('- run: pnpm templates:ci')[0];
+    expect(auditStep).toContain(`run: ${auditCommand}\n`);
+    expect(auditStep).not.toContain('|| true');
+    expect(auditStep).not.toContain('continue-on-error: true');
+    expect(ciWorkflow).not.toContain('--ignore-registry-errors');
     expect(ciWorkflow.indexOf(auditCommand)).toBeLessThan(
       ciWorkflow.indexOf('pnpm test')
     );
@@ -57,37 +62,56 @@ describe('Desktop release workflow', () => {
     );
   });
 
-  it('builds signed macOS packages and unsigned Windows packages', () => {
+  it('requires signed Windows builds by default and wires WIN_CSC secrets', () => {
+    const allowUnsignedInput = releaseWorkflow.split('allow_unsigned_windows:')[1]
+      .split('\n  push:')[0];
+    const verifyJob = releaseWorkflow.split('\n  verify:')[1].split('\n  reuse:')[0];
+    const windowsStep = releaseWorkflow.split('name: 生成 Windows 安装包')[1]
+      .split('name: 生成 KrillinAI Server 与 CLI 独立发布包')[0];
     expect(releaseWorkflow).toContain("if: matrix.platform == 'darwin'");
-    expect(releaseWorkflow).toContain(
-      'pnpm desktop:release 2>&1 | tee desktop-release.log'
-    );
     expect(releaseWorkflow).toContain("if: matrix.platform == 'win32'");
-    expect(releaseWorkflow).toContain('run: pnpm desktop:dist');
+    expect(allowUnsignedInput).toContain('default: false');
+    expect(allowUnsignedInput).toContain('type: boolean');
+    expect(verifyJob).toContain('win_artifact="opencreator-desktop-windows-x64"');
+    expect(windowsStep).toContain('if [[ "$ALLOW_UNSIGNED_WINDOWS" != "true" ]]; then');
+    expect(windowsStep).toContain('for name in WIN_CSC_LINK WIN_CSC_KEY_PASSWORD; do');
+    expect(windowsStep).toContain('pnpm desktop:release');
+    expect(windowsStep).toContain('unset WIN_CSC_LINK WIN_CSC_KEY_PASSWORD CSC_LINK CSC_KEY_PASSWORD');
+    expect(windowsStep).toContain('pnpm desktop:dist');
+    expect(windowsStep).toContain('secrets.WIN_CSC_LINK');
+    expect(windowsStep).toContain('secrets.WIN_CSC_KEY_PASSWORD');
+    expect(windowsStep).toContain('OPENCREATOR_ALLOW_UNSIGNED_WINDOWS');
     expect(releaseWorkflow).not.toContain('secrets.WINDOWS_CERTIFICATE');
-    expect(releaseWorkflow).toContain(
-      '"artifact":"opencreator-desktop-windows-x64-unsigned"'
-    );
     expect(releaseWorkflow).not.toContain('WINDOWS-UNSIGNED.txt');
   });
 
   it('provides GitHub API authentication to both desktop packaging steps', () => {
     const macStep = releaseWorkflow.split('name: 生成 macOS 正式签名安装包')[1]
-      .split('name: 生成 Windows 未签名安装包')[0];
-    const windowsStep = releaseWorkflow.split('name: 生成 Windows 未签名安装包')[1]
+      .split('name: 生成 Windows 安装包')[0];
+    const windowsStep = releaseWorkflow.split('name: 生成 Windows 安装包')[1]
       .split('name: 生成 KrillinAI Server 与 CLI 独立发布包')[0];
     for (const step of [macStep, windowsStep]) {
       expect(step).toContain('GH_TOKEN: ${{ github.token }}');
     }
   });
 
-  it('keeps tests and CI prerequisites out of packaging and publishing', () => {
-    expect(releaseWorkflow).not.toContain('校验同一提交的 CI 已通过');
-    expect(releaseWorkflow).not.toContain('--workflow ci.yml');
-    expect(releaseWorkflow).not.toContain('e2e:package');
-    expect(releaseWorkflow).not.toContain('run: pnpm test');
-    expect(releaseWorkflow).not.toContain('run: pnpm typecheck');
-    expect(releaseWorkflow).not.toContain('run: pnpm build');
+  it('enforces latest CI green status before packaging and promoting releases and narrows package permissions', () => {
+    const verifyJob = releaseWorkflow.split('\n  verify:')[1].split('\n  reuse:')[0];
+    const packageJob = releaseWorkflow.split('\n  package:')[1].split('\n  krillinai-linux-package:')[0];
+    const candidateReadyJob = releaseWorkflow.split('\n  candidate-ready:')[1].split('\n  publish:')[0];
+    const publishJob = releaseWorkflow.split('\n  publish:')[1];
+    const latestRunJq = "(sort_by(.createdAt) | reverse | .[0] // empty) | select(.conclusion == \"success\") | .databaseId // empty";
+    expect(verifyJob).toContain('name: 校验同一提交的 CI 已通过');
+    expect(verifyJob).toContain('--workflow ci.yml');
+    expect(verifyJob).toContain(latestRunJq);
+    expect(publishJob).toContain('--workflow ci.yml');
+    expect(publishJob).toContain(latestRunJq);
+    expect(publishJob).toContain('candidate.validation === "ci-and-packaging"');
+    expect(publishJob).toContain('(candidate.windowsSigned === true || allowUnsigned)');
+    expect(candidateReadyJob).toContain('WINDOWS_SIGNED: ${{ !inputs.allow_unsigned_windows }}');
+    expect(candidateReadyJob).toContain('validation: "ci-and-packaging"');
+    expect(releaseWorkflow).not.toContain('validation: "packaging-only"');
+    expect(packageJob).toContain('permissions:\n      actions: read\n      contents: read');
   });
 
   it('cancels sibling package jobs while preserving failure diagnostics', () => {
@@ -108,15 +132,18 @@ describe('Desktop release workflow', () => {
       '{"include":[{"name":"macos-x64"'
     );
     expect(releaseWorkflow).toContain(
-      '{"include":[{"name":"windows-x64"'
+      '\\"include\\":[{\\"name\\":\\"windows-x64\\"'
     );
     expect(releaseWorkflow).toContain("candidate-ready:");
     expect(releaseWorkflow).toContain("inputs.target == 'all'");
     expect(releaseWorkflow).toContain('name: 确认全部发布附件已上传');
-    expect(releaseWorkflow).toContain('validation: "packaging-only"');
+    expect(releaseWorkflow).toContain('validation: "ci-and-packaging"');
+    expect(releaseWorkflow).toContain('windowsSigned:');
     expect(releaseWorkflow).toContain('reuse_run_id:');
     expect(releaseWorkflow).toContain('reused-artifacts:');
-    expect(releaseWorkflow).toContain('opencreator-release-candidate-${{ steps.build-input.outputs.digest }}');
+    expect(releaseWorkflow).toContain(
+      "inputs.allow_unsigned_windows && format('opencreator-release-candidate-unsigned-{0}', steps.build-input.outputs.digest) || format('opencreator-release-candidate-{0}', steps.build-input.outputs.digest)"
+    );
   });
 
   it('promotes an immutable successful master candidate instead of rebuilding a tag', () => {
@@ -214,7 +241,7 @@ describe('Desktop release workflow', () => {
       'path: .runtime/vendor/stickman-runtime/${{ matrix.platform }}-${{ matrix.arch }}'
     );
     expect(releaseWorkflow).toContain(
-      "key: stickman-browser-${{ runner.os }}-${{ matrix.arch }}-${{ hashFiles('apps/desktop/scripts/prepare-stickman-runtime.mjs') }}"
+      "key: stickman-browser-${{ runner.os }}-${{ matrix.arch }}-${{ hashFiles('apps/desktop/scripts/prepare-stickman-runtime.mjs', 'apps/desktop/scripts/stickman-browser-download.mjs') }}"
     );
   });
 

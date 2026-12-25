@@ -1,6 +1,8 @@
 package deps
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"krillin-ai/config"
@@ -10,7 +12,9 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 
@@ -167,6 +171,7 @@ func TestConfigurePackagedTranscriptionDependencyUsesWhisperCppInstallerLayout(t
 
 func TestResolveYtDlpUpdatesExistingBundledBinaryToStableRelease(t *testing.T) {
 	env := testYtDlpEnv(t, "darwin")
+	env.allowSelfUpdate = true
 	env.stat = func(path string) (os.FileInfo, error) {
 		if path == "./bin/yt-dlp" {
 			return nil, nil
@@ -202,6 +207,7 @@ func TestResolveYtDlpUpdatesExistingBundledBinaryToStableRelease(t *testing.T) {
 
 func TestResolveYtDlpSkipsUpdateWhenCheckedRecently(t *testing.T) {
 	env := testYtDlpEnv(t, "darwin")
+	env.allowSelfUpdate = true
 	dir := t.TempDir()
 	statePath := filepath.Join(dir, ".yt-dlp-last-check")
 	env.lastCheckPath = statePath
@@ -237,6 +243,7 @@ func TestResolveYtDlpSkipsUpdateWhenCheckedRecently(t *testing.T) {
 
 func TestResolveYtDlpChecksUpdateAfterCacheExpires(t *testing.T) {
 	env := testYtDlpEnv(t, "darwin")
+	env.allowSelfUpdate = true
 	dir := t.TempDir()
 	statePath := filepath.Join(dir, ".yt-dlp-last-check")
 	env.lastCheckPath = statePath
@@ -313,7 +320,7 @@ func TestResolveYtDlpDownloadsLatestStableReleaseWhenMissing(t *testing.T) {
 		t.Fatalf("mkdirs = %#v", mkdirs)
 	}
 	wantDownloads := [][2]string{{
-		"https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_macos",
+		"https://github.com/yt-dlp/yt-dlp-nightly-builds/releases/download/" + pinnedYtDlpVersion + "/yt-dlp_macos",
 		"./bin/yt-dlp",
 	}}
 	if !reflect.DeepEqual(downloads, wantDownloads) {
@@ -326,6 +333,7 @@ func TestResolveYtDlpDownloadsLatestStableReleaseWhenMissing(t *testing.T) {
 
 func TestResolveYtDlpFallsBackToBundledStableReleaseWhenSystemUpdateFails(t *testing.T) {
 	env := testYtDlpEnv(t, "darwin")
+	env.allowSelfUpdate = true
 	env.lookPath = func(name string) (string, error) {
 		return "/usr/local/bin/yt-dlp", nil
 	}
@@ -354,11 +362,143 @@ func TestResolveYtDlpFallsBackToBundledStableReleaseWhenSystemUpdateFails(t *tes
 		t.Fatalf("mkdirs = %#v", mkdirs)
 	}
 	wantDownloads := [][2]string{{
-		"https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_macos",
+		"https://github.com/yt-dlp/yt-dlp-nightly-builds/releases/download/" + pinnedYtDlpVersion + "/yt-dlp_macos",
 		"./bin/yt-dlp",
 	}}
 	if !reflect.DeepEqual(downloads, wantDownloads) {
 		t.Fatalf("downloads = %#v, want %#v", downloads, wantDownloads)
+	}
+}
+
+func TestResolveYtDlpSkipsSelfUpdateByDefault(t *testing.T) {
+	env := testYtDlpEnv(t, "darwin")
+	env.stat = func(path string) (os.FileInfo, error) {
+		if path == "./bin/yt-dlp" {
+			return nil, nil
+		}
+		return nil, os.ErrNotExist
+	}
+	var ran bool
+	env.runCommand = func(name string, args ...string) ([]byte, error) {
+		ran = true
+		return nil, nil
+	}
+	path, err := resolveYtDlpDependency(env)
+	if err != nil {
+		t.Fatalf("resolveYtDlpDependency() error = %v", err)
+	}
+	if path != "./bin/yt-dlp" || ran {
+		t.Fatalf("expected pinned binary without self-update, got path=%q ran=%v", path, ran)
+	}
+}
+
+func TestDownloadAndVerifySHA256(t *testing.T) {
+	root := t.TempDir()
+	const url = "https://example.test/pinned-artifact.bin"
+	payload := []byte("verified-content")
+	sum := sha256.Sum256(payload)
+	pinnedDependencySHA256[url] = hex.EncodeToString(sum[:])
+	t.Cleanup(func() { delete(pinnedDependencySHA256, url) })
+
+	// Unknown URL must fail closed before invoking downloader.
+	called := false
+	err := downloadAndVerifySHA256("https://example.test/unpinned.bin", filepath.Join(root, "u.bin"), "", func(string, string, string) error {
+		called = true
+		return nil
+	})
+	if err == nil || !strings.Contains(err.Error(), "unpinned") || called {
+		t.Fatalf("expected unpinned URL to fail closed without downloading, got err=%v called=%v", err, called)
+	}
+
+	// SHA-256 mismatch must remove temporary partial file and leave destination absent.
+	badDest := filepath.Join(root, "bad.bin")
+	err = downloadAndVerifySHA256(url, badDest, "", func(_ string, dest string, _ string) error {
+		return os.WriteFile(dest, []byte("tampered"), 0o644)
+	})
+	if err == nil || !strings.Contains(err.Error(), "SHA-256 mismatch") {
+		t.Fatalf("expected checksum mismatch error, got %v", err)
+	}
+	if _, statErr := os.Stat(badDest); !os.IsNotExist(statErr) {
+		t.Fatalf("tampered file should not exist at destination")
+	}
+	assertNoPartialFiles := func() {
+		t.Helper()
+		entries, readErr := os.ReadDir(root)
+		if readErr != nil {
+			t.Fatal(readErr)
+		}
+		for _, entry := range entries {
+			if strings.HasSuffix(entry.Name(), ".partial") {
+				t.Fatalf("leftover partial file %q found in %s", entry.Name(), root)
+			}
+		}
+	}
+	assertNoPartialFiles()
+
+	// Downloader error must also remove temporary partial file.
+	errDest := filepath.Join(root, "err.bin")
+	err = downloadAndVerifySHA256(url, errDest, "", func(_ string, dest string, _ string) error {
+		if writeErr := os.WriteFile(dest, []byte("incomplete"), 0o644); writeErr != nil {
+			return writeErr
+		}
+		return errors.New("network failed")
+	})
+	if err == nil || !strings.Contains(err.Error(), "network failed") {
+		t.Fatalf("expected downloader error, got %v", err)
+	}
+	assertNoPartialFiles()
+
+	// Matching SHA-256 atomically places verified bytes at destination and replaces existing file.
+	goodDest := filepath.Join(root, "good.bin")
+	if writeErr := os.WriteFile(goodDest, []byte("old-content"), 0o644); writeErr != nil {
+		t.Fatal(writeErr)
+	}
+	var tempPaths []string
+	err = downloadAndVerifySHA256(url, goodDest, "", func(_ string, dest string, _ string) error {
+		tempPaths = append(tempPaths, dest)
+		return os.WriteFile(dest, payload, 0o644)
+	})
+	if err != nil {
+		t.Fatalf("expected valid download to succeed, got %v", err)
+	}
+	if len(tempPaths) != 1 || tempPaths[0] == goodDest+".partial" || !strings.HasSuffix(tempPaths[0], ".partial") {
+		t.Fatalf("expected unique .partial temp path, got %#v", tempPaths)
+	}
+	got, err := os.ReadFile(goodDest)
+	if err != nil || string(got) != string(payload) {
+		t.Fatalf("unexpected verified content: %q (err=%v)", string(got), err)
+	}
+	assertNoPartialFiles()
+}
+
+func TestPinnedDependencySHA256FormatAndCoverage(t *testing.T) {
+	hex64 := regexp.MustCompile(`^[0-9a-f]{64}$`)
+	if len(pinnedDependencySHA256) == 0 {
+		t.Fatal("pinnedDependencySHA256 must not be empty")
+	}
+	for url, digest := range pinnedDependencySHA256 {
+		if !strings.HasPrefix(url, "https://") {
+			t.Fatalf("pinned dependency URL must use https: %s", url)
+		}
+		if !hex64.MatchString(digest) {
+			t.Fatalf("invalid SHA-256 pin for %s: len=%d val=%q", url, len(digest), digest)
+		}
+	}
+	for _, target := range []struct{ goos, goarch string }{
+		{"darwin", "amd64"},
+		{"darwin", "arm64"},
+		{"linux", "amd64"},
+		{"linux", "arm64"},
+		{"windows", "amd64"},
+		{"windows", "arm64"},
+	} {
+		url, err := latestYtDlpStableURL(target.goos, target.goarch)
+		if err != nil {
+			t.Fatalf("latestYtDlpStableURL(%s, %s) error = %v", target.goos, target.goarch, err)
+		}
+		if _, ok := pinnedDependencySHA256[url]; !ok {
+			t.Fatalf("missing SHA-256 pin for %s/%s URL %s", target.goos, target.goarch, url)
+		}
 	}
 }
 

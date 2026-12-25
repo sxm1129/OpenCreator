@@ -96,14 +96,20 @@ function creatorRuntimeRelease(input) {
 }
 
 const ytDlpRepository = 'yt-dlp/yt-dlp-nightly-builds';
+export const PINNED_YT_DLP_VERSION = '2026.12.18.232715';
+export const PINNED_YT_DLP_SHA256 = 'b43bcfe4fd430f7439fb9ad2bc01d5d0ea70846683166c22a9ccf5603f880d3b';
 
-export function resolveYtDlpRelease({ readText, offline = false, cached }) {
+export function resolveYtDlpRelease({ readText, offline = false, cached, allowFloatingNightly = false }) {
   if (offline) {
     const asset = ytDlpAsset(cached?.version, cached?.sha256);
     if (cached?.path !== asset.fileName || cached?.source !== asset.url) {
       throw new Error('The offline yt-dlp cache has no valid release metadata');
     }
     return asset;
+  }
+
+  if (!allowFloatingNightly) {
+    return ytDlpAsset(PINNED_YT_DLP_VERSION, PINNED_YT_DLP_SHA256);
   }
 
   const release = JSON.parse(readText(
