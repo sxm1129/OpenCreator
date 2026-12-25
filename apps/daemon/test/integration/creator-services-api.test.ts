@@ -239,6 +239,84 @@ describe('creator services API', () => {
     }
   });
 
+  it('blocks metadata SSRF, refuses 3xx credential redirects, and bounds FunASR test responses', async () => {
+    const metadataAttempt = await server.inject({
+      method: 'POST',
+      url: '/creator-services/transcription/test',
+      payload: { baseUrl: 'http://169.254.169.254/latest/meta-data', model: 'sensevoice', timeoutMs: 1000 }
+    });
+    expect(metadataAttempt.statusCode).toBe(400);
+
+    let leakedAuthorization: string | undefined;
+    const target = createServer((request, response) => {
+      leakedAuthorization = request.headers.authorization;
+      response.setHeader('Content-Type', 'application/json');
+      response.end(JSON.stringify({ data: [{ id: 'sensevoice' }] }));
+    });
+    await new Promise<void>(resolve => target.listen(0, '127.0.0.1', resolve));
+    const targetPort = (target.address() as { port: number }).port;
+
+    const redirector = createServer((request, response) => {
+      if (request.url === '/redirect/models') {
+        response.writeHead(302, { Location: `http://127.0.0.1:${targetPort}/models` });
+        response.end();
+        return;
+      }
+      if (request.url === '/large-chunked/models') {
+        response.writeHead(200, { 'Content-Type': 'application/json' });
+        response.write('{"data":[{"id":"sensevoice"},{"id":"');
+        response.write('x'.repeat(2 * 1024 * 1024));
+        response.end('"}]}');
+        return;
+      }
+      const payload = JSON.stringify({ data: [{ id: 'sensevoice' }, { id: 'x'.repeat(2 * 1024 * 1024) }] });
+      response.writeHead(200, {
+        'Content-Type': 'application/json',
+        'Content-Length': String(Buffer.byteLength(payload))
+      });
+      response.end(payload);
+    });
+    await new Promise<void>(resolve => redirector.listen(0, '127.0.0.1', resolve));
+    try {
+      const redirectorPort = (redirector.address() as { port: number }).port;
+      const redirectBase = `http://127.0.0.1:${redirectorPort}/redirect`;
+      const config = createDefaultCreatorServicesConfig();
+      config.transcription.funasr.baseUrl = redirectBase;
+      config.transcription.funasr.apiKey = 'funasr-redirect-secret';
+      vi.mocked(store.read).mockResolvedValue(config);
+
+      const redirected = await server.inject({
+        method: 'POST',
+        url: '/creator-services/transcription/test',
+        payload: { baseUrl: redirectBase, model: 'sensevoice', apiKey: '', timeoutMs: 1000 }
+      });
+      expect(redirected.statusCode).toBe(502);
+      expect(redirected.json().error.message).toMatch(/redirect/i);
+      expect(leakedAuthorization).toBeUndefined();
+
+      const oversized = await server.inject({
+        method: 'POST',
+        url: '/creator-services/transcription/test',
+        payload: { baseUrl: `http://127.0.0.1:${redirectorPort}/large`, model: 'sensevoice', apiKey: '', timeoutMs: 2000 }
+      });
+      expect(oversized.statusCode).toBe(502);
+      expect(oversized.json().error.message).toBe('FunASR response is too large');
+      expect(oversized.json().error.message).not.toContain('not available');
+
+      const oversizedChunked = await server.inject({
+        method: 'POST',
+        url: '/creator-services/transcription/test',
+        payload: { baseUrl: `http://127.0.0.1:${redirectorPort}/large-chunked`, model: 'sensevoice', apiKey: '', timeoutMs: 2000 }
+      });
+      expect(oversizedChunked.statusCode).toBe(502);
+      expect(oversizedChunked.json().error.message).toBe('FunASR response is too large');
+      expect(oversizedChunked.json().error.message).not.toContain('not available');
+    } finally {
+      target.close();
+      redirector.close();
+    }
+  });
+
   it('accepts the default OpenAI provider with an empty API key', async () => {
     vi.mocked(store.read).mockResolvedValue(createDefaultCreatorServicesConfig());
     const config = createDefaultCreatorServicesConfig();

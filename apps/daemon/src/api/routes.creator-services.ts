@@ -23,6 +23,11 @@ import {
   type KrillinTtsService
 } from '../creator/krillin/tts-service.js';
 import { apiError } from './errors.js';
+import {
+  readResponseBytesBounded,
+  requestPinnedHttp,
+  resolveSafeExternalTarget
+} from '../security/network-guard.js';
 import { gatewayCreatorBinding } from '../gateway/creator-service-source.js';
 import { probeCreatorNetwork } from '../creator-services/network-probe.js';
 
@@ -188,6 +193,15 @@ export async function registerCreatorServicesRoutes(
       const baseUrl = typeof body.baseUrl === 'string' ? body.baseUrl.replace(/\/+$/, '') : '';
       const model = typeof body.model === 'string' ? body.model.trim() : '';
       if (!/^https?:\/\//i.test(baseUrl) || !model) return reply.code(400).send(apiError('VALIDATION_FAILED', 'FunASR Base URL and model are required'));
+      let target: Awaited<ReturnType<typeof resolveSafeExternalTarget>>;
+      try {
+        target = await resolveSafeExternalTarget(`${baseUrl}/models`, {
+          allowLoopback: true,
+          allowPrivate: true
+        });
+      } catch {
+        return reply.code(400).send(apiError('VALIDATION_FAILED', 'FunASR Base URL is not allowed'));
+      }
       const controller = new AbortController(); const timer = setTimeout(() => controller.abort(), Math.min(Math.max(body.timeoutMs ?? 10000, 1000), 60000));
       try {
         const saved = await store.read();
@@ -195,8 +209,21 @@ export async function registerCreatorServicesRoutes(
         const apiKey = typeof body.apiKey === 'string' && body.apiKey
           ? body.apiKey
           : configured.baseUrl.replace(/\/+$/, '') === baseUrl ? configured.apiKey : '';
-        const response = await fetch(`${baseUrl}/models`, { headers: apiKey ? { Authorization: `Bearer ${apiKey}` } : {}, signal: controller.signal });
-        const payload = await response.json().catch(() => undefined) as { data?: Array<{ id?: string }> } | undefined;
+        const response = await requestPinnedHttp({
+          target,
+          method: 'GET',
+          headers: apiKey ? { Authorization: `Bearer ${apiKey}` } : {},
+          signal: controller.signal,
+          maxResponseBytes: 1024 * 1024,
+          errorMessage: 'FunASR response is too large'
+        });
+        if (response.status >= 300 && response.status < 400) {
+          await response.body?.cancel().catch(() => undefined);
+          return reply.code(502).send(apiError('SMART_DUBBING_UPSTREAM_ERROR', 'FunASR endpoint redirected unexpectedly'));
+        }
+        const rawBody = await readResponseBytesBounded(response, 1024 * 1024, 'FunASR response is too large');
+        let payload: { data?: Array<{ id?: string }> } | undefined;
+        try { payload = JSON.parse(rawBody.toString('utf8')) as { data?: Array<{ id?: string }> }; } catch { payload = undefined; }
         if (!response.ok) return reply.code(502).send(apiError('SMART_DUBBING_UPSTREAM_ERROR', `FunASR connection failed (HTTP ${response.status})`));
         const models = Array.isArray(payload?.data)
           ? payload.data.map(item => item.id).filter((id): id is string => typeof id === 'string')
@@ -204,7 +231,12 @@ export async function registerCreatorServicesRoutes(
         if (!models.includes(model)) return reply.code(502).send(apiError('SMART_DUBBING_UPSTREAM_ERROR', `FunASR model ${model} is not available`));
         return { connected: true, model, models, capabilities: ['audio.transcriptions'] };
       } finally { clearTimeout(timer); }
-    } catch (error) { return reply.code(502).send(apiError('SMART_DUBBING_UPSTREAM_ERROR', error instanceof Error && error.name === 'AbortError' ? 'FunASR connection timed out' : 'FunASR connection failed')); }
+    } catch (error) {
+      if (error instanceof Error && error.message === 'FunASR response is too large') {
+        return reply.code(502).send(apiError('SMART_DUBBING_UPSTREAM_ERROR', error.message));
+      }
+      return reply.code(502).send(apiError('SMART_DUBBING_UPSTREAM_ERROR', error instanceof Error && error.name === 'AbortError' ? 'FunASR connection timed out' : 'FunASR connection failed'));
+    }
   });
 
   server.delete('/creator-services/config', async (_request, reply) => {

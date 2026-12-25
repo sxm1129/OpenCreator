@@ -10,8 +10,8 @@ import type {
 import { gatewayDefaultVoiceId, volcengineTtsUsesApiKey } from '@opencreator/protocol';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
-import { spawn } from 'node:child_process';
 import type { CreatorServicesConfigStore } from '../../creator-services/config-store.js';
+import { spawnCreatorProcess } from '../process-tree.js';
 import { createKrillinConfigToml } from './config-bridge.js';
 import {
   readKrillinRuntimeManifest,
@@ -771,27 +771,69 @@ async function executePackagedKrillinUtility(input: ExecuteUtilityInput & {
     { mode: 0o600 }
   );
 
+  return await runKrillinUtilityCommand({
+    executable: resolveInside(input.resourceRoot, cli.path),
+    args: input.args,
+    cwd: input.launcherRoot,
+    env: {
+      ...process.env,
+      OPENCREATOR_KRILLINAI_CLI: '1',
+      KRILLINAI_RESOURCE_ROOT: resolve(input.resourceRoot)
+    },
+    timeoutMs: input.timeoutMs,
+    ...(input.signal === undefined ? {} : { signal: input.signal })
+  });
+}
+
+export async function runKrillinUtilityCommand(input: {
+  executable: string;
+  args: string[];
+  cwd: string;
+  env: NodeJS.ProcessEnv;
+  timeoutMs: number;
+  signal?: AbortSignal;
+}): Promise<KrillinUtilityResponse> {
+  if (input.signal?.aborted) {
+    throw new KrillinTtsServiceError(
+      'creator_tts_upstream_error',
+      'Speech synthesis was canceled',
+      499
+    );
+  }
   return await new Promise<KrillinUtilityResponse>((resolvePromise, reject) => {
-    const child = spawn(
-      resolveInside(input.resourceRoot, cli.path),
+    const processAbort = new AbortController();
+    const child = spawnCreatorProcess(
+      input.executable,
       input.args,
       {
-        cwd: input.launcherRoot,
-        env: {
-          ...process.env,
-          OPENCREATOR_KRILLINAI_CLI: '1',
-          KRILLINAI_RESOURCE_ROOT: resolve(input.resourceRoot)
-        },
+        cwd: input.cwd,
+        env: input.env,
         windowsHide: true,
         stdio: ['ignore', 'pipe', 'pipe']
-      }
+      },
+      processAbort.signal
     );
     let stdout = '';
     let stderr = '';
     let settled = false;
+    let exited = false;
+    let pendingFailure: Error | undefined;
+    let closeWaitTimer: NodeJS.Timeout | undefined;
+    const stopAndFail = (error: Error) => {
+      if (settled || pendingFailure !== undefined) return;
+      pendingFailure = error;
+      clearTimeout(timeout);
+      input.signal?.removeEventListener('abort', abort);
+      processAbort.abort();
+      if (exited || child.pid === undefined) {
+        finalizeFailure(error);
+        return;
+      }
+      closeWaitTimer = setTimeout(() => finalizeFailure(error), 1_500);
+      closeWaitTimer.unref();
+    };
     const timeout = setTimeout(() => {
-      child.kill('SIGKILL');
-      fail(new KrillinTtsServiceError(
+      stopAndFail(new KrillinTtsServiceError(
         'creator_tts_upstream_error',
         'KrillinAI TTS command timed out',
         504
@@ -799,33 +841,44 @@ async function executePackagedKrillinUtility(input: ExecuteUtilityInput & {
     }, input.timeoutMs);
     timeout.unref();
     const abort = () => {
-      child.kill('SIGTERM');
-      fail(new KrillinTtsServiceError(
+      stopAndFail(new KrillinTtsServiceError(
         'creator_tts_upstream_error',
         'Speech synthesis was canceled',
         499
       ));
     };
-    input.signal?.addEventListener('abort', abort, { once: true });
-    child.stdout.on('data', chunk => {
+    if (input.signal?.aborted) {
+      abort();
+    } else {
+      input.signal?.addEventListener('abort', abort, { once: true });
+    }
+    child.stdout?.on('data', chunk => {
       stdout = appendBounded(stdout, String(chunk));
     });
-    child.stderr.on('data', chunk => {
+    child.stderr?.on('data', chunk => {
       stderr = appendBounded(stderr, String(chunk));
     });
-    child.once('error', error => fail(new KrillinTtsServiceError(
-      'creator_tts_runtime_unavailable',
-      error.message,
-      503
-    )));
-    child.once('exit', code => {
+    child.once('error', error => {
+      exited = true;
+      finalizeFailure(pendingFailure ?? new KrillinTtsServiceError(
+        'creator_tts_runtime_unavailable',
+        error.message,
+        503
+      ));
+    });
+    child.once('close', code => {
+      exited = true;
+      if (pendingFailure !== undefined) {
+        finalizeFailure(pendingFailure);
+        return;
+      }
       if (settled) return;
       const response = parseLastJsonLine(stdout);
       if (response !== undefined) {
         succeed(response);
         return;
       }
-      fail(new KrillinTtsServiceError(
+      finalizeFailure(new KrillinTtsServiceError(
         'creator_tts_upstream_error',
         `KrillinAI TTS command exited with ${code ?? 'unknown'}: ${stderr.trim().slice(-500)}`,
         502
@@ -836,14 +889,16 @@ async function executePackagedKrillinUtility(input: ExecuteUtilityInput & {
       if (settled) return;
       settled = true;
       clearTimeout(timeout);
+      clearTimeout(closeWaitTimer);
       input.signal?.removeEventListener('abort', abort);
       resolvePromise(response);
     }
 
-    function fail(error: Error) {
+    function finalizeFailure(error: Error) {
       if (settled) return;
       settled = true;
       clearTimeout(timeout);
+      clearTimeout(closeWaitTimer);
       input.signal?.removeEventListener('abort', abort);
       reject(error);
     }

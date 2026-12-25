@@ -7,7 +7,8 @@ import type { CreatorServicesConfigStore } from '../../src/creator-services/conf
 import { createGatewayCreatorSource } from '../../src/gateway/creator-service-source.js';
 import {
   createKrillinTtsService,
-  KrillinTtsServiceError
+  KrillinTtsServiceError,
+  runKrillinUtilityCommand
 } from '../../src/creator/krillin/tts-service.js';
 
 describe('KrillinTtsService', () => {
@@ -109,6 +110,74 @@ describe('KrillinTtsService', () => {
     ]));
     expect(response.voices).toHaveLength(48);
     expect(executeUtility).not.toHaveBeenCalled();
+  });
+
+  it('terminates the full utility process tree on abort before resolving failure', async () => {
+    const root = await temporaryRoot();
+    const pidFile = join(root, 'grandchild.pid');
+    const controller = new AbortController();
+    const script = [
+      'const { spawn } = require("node:child_process");',
+      'const { writeFileSync } = require("node:fs");',
+      'const child = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" });',
+      `writeFileSync(${JSON.stringify(pidFile)}, String(child.pid));`,
+      'setInterval(() => {}, 1000);'
+    ].join('');
+
+    const work = runKrillinUtilityCommand({
+      executable: process.execPath,
+      args: ['-e', script],
+      cwd: root,
+      env: { ...process.env },
+      timeoutMs: 10_000,
+      signal: controller.signal
+    });
+
+    const { readFile } = await import('node:fs/promises');
+    let grandchildPid = 0;
+    try {
+      await vi.waitFor(async () => {
+        grandchildPid = Number((await readFile(pidFile, 'utf8')).trim());
+        expect(grandchildPid).toBeGreaterThan(0);
+      });
+      controller.abort();
+      await expect(work).rejects.toMatchObject({ statusCode: 499 });
+      let probeError: NodeJS.ErrnoException | undefined;
+      try {
+        process.kill(grandchildPid, 0);
+      } catch (error) {
+        probeError = error as NodeJS.ErrnoException;
+      }
+      expect(probeError?.code).toBe('ESRCH');
+    } finally {
+      controller.abort();
+      await work.catch(() => undefined);
+      if (grandchildPid > 0) {
+        try { process.kill(grandchildPid, 'SIGKILL'); } catch { /* already gone */ }
+      }
+    }
+  });
+
+  it('rejects immediately on pre-aborted signal and times out with 504', async () => {
+    const root = await temporaryRoot();
+    const aborted = new AbortController();
+    aborted.abort();
+    await expect(runKrillinUtilityCommand({
+      executable: join(root, 'does-not-exist'),
+      args: [],
+      cwd: root,
+      env: { ...process.env },
+      timeoutMs: 1_000,
+      signal: aborted.signal
+    })).rejects.toMatchObject({ statusCode: 499 });
+
+    await expect(runKrillinUtilityCommand({
+      executable: process.execPath,
+      args: ['-e', 'setInterval(() => {}, 1000)'],
+      cwd: root,
+      env: { ...process.env },
+      timeoutMs: 150
+    })).rejects.toMatchObject({ statusCode: 504 });
   });
 
   it('lists the static OpenAI voice catalog without scanning or launching the Runtime', async () => {

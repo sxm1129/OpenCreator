@@ -2,6 +2,11 @@ import { request as httpsRequest } from 'node:https';
 import { HttpsProxyAgent } from 'https-proxy-agent';
 import { safePublicRequestId, sanitizePublicErrorFacts, type PublicErrorFacts } from '@opencreator/protocol';
 import { publicFactsFromHttpResponse } from '../creator/public-error-facts.js';
+import {
+  requestPinnedHttp,
+  withBoundedResponse,
+  type ResolvedSafeExternalTarget
+} from '../security/network-guard.js';
 
 export async function fetchCreatorService(input: {
   endpoint: URL;
@@ -12,10 +17,21 @@ export async function fetchCreatorService(input: {
   signal: AbortSignal;
   redirect?: 'manual';
   maxResponseBytes: number;
+  pinnedTarget?: ResolvedSafeExternalTarget;
   fetchImpl?: typeof fetch;
 }): Promise<Response> {
+  if (input.fetchImpl === undefined && !input.proxy && input.pinnedTarget !== undefined) {
+    return await requestPinnedHttp({
+      target: input.pinnedTarget,
+      method: input.method,
+      headers: input.headers,
+      body: input.body,
+      signal: input.signal,
+      maxResponseBytes: input.maxResponseBytes
+    });
+  }
   if (input.fetchImpl !== undefined || !input.proxy || input.endpoint.protocol !== 'https:') {
-    return await (input.fetchImpl ?? fetch)(input.endpoint, {
+    const response = await (input.fetchImpl ?? fetch)(input.endpoint, {
       method: input.method,
       headers: input.headers,
       body: input.body === undefined
@@ -26,6 +42,7 @@ export async function fetchCreatorService(input: {
       signal: input.signal,
       ...(input.redirect === undefined ? {} : { redirect: input.redirect })
     });
+    return await withBoundedResponse(response, input.maxResponseBytes);
   }
 
   return await new Promise<Response>((resolveResponse, reject) => {
@@ -39,23 +56,38 @@ export async function fetchCreatorService(input: {
       agent: new HttpsProxyAgent(input.proxy!),
       signal: input.signal
     }, response => {
+      let failed = false;
+      const fail = (error: Error) => {
+        if (failed) return;
+        failed = true;
+        reject(error);
+      };
+      response.on('error', fail);
+      const contentLength = Number(response.headers['content-length']);
+      if (Number.isFinite(contentLength) && contentLength > input.maxResponseBytes) {
+        fail(new Error('Creator service response is too large'));
+        response.destroy();
+        return;
+      }
       const chunks: Buffer[] = [];
       let size = 0;
       response.on('data', (chunk: Buffer) => {
+        if (failed) return;
         size += chunk.length;
         if (size > input.maxResponseBytes) {
-          response.destroy(new Error('Creator service response is too large'));
+          fail(new Error('Creator service response is too large'));
+          response.destroy();
           return;
         }
         chunks.push(chunk);
       });
       response.on('end', () => {
+        if (failed) return;
         resolveResponse(new Response(Buffer.concat(chunks), {
           status: response.statusCode ?? 502,
           headers: response.headers as HeadersInit
         }));
       });
-      response.on('error', reject);
     });
     request.on('error', reject);
     request.end(input.body);

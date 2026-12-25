@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createWechatArticleExecutor } from '../../src/creator/article/executor.js';
-import { createArticleSourceExtractor } from '../../src/creator/article/source-extractor.js';
+import { createArticleSourceExtractor, runYtDlp } from '../../src/creator/article/source-extractor.js';
 import { createDefaultCreatorTemplateRegistry } from '../../src/creator/templates/registry.js';
 
 let workRoot = '';
@@ -390,6 +390,7 @@ describe('wechat article creator template', () => {
   it('extracts the main body from a WeChat-style webpage', async () => {
     const extractor = createArticleSourceExtractor({
       configStore: { read: vi.fn(async () => ({ proxy: '' })) } as never,
+      assertExternalUrl: async url => new URL(url.toString()),
       fetchService: vi.fn(async () => new Response([
         '<html><head><title>页面标题</title></head><body>',
         '<nav>无关导航</nav>',
@@ -437,6 +438,7 @@ describe('wechat article creator template', () => {
           'zh-CN': [{ ext: 'json3', url: 'https://example.com/captions.json3' }]
         }
       })),
+      assertExternalUrl: async url => new URL(url.toString()),
       fetchService: fetchService as never
     });
 
@@ -469,6 +471,7 @@ describe('wechat article creator template', () => {
           'zh-CN': [{ ext: 'json3', url: 'https://example.com/automatic.json3' }]
         }
       })),
+      assertExternalUrl: async url => new URL(url.toString()),
       fetchService: vi.fn(async () => new Response(JSON.stringify({
         events: [{ segs: [{ utf8: '自动字幕内容。' }] }]
       }), { status: 200 })) as never
@@ -493,6 +496,7 @@ describe('wechat article creator template', () => {
     const extractor = createArticleSourceExtractor({
       configStore: { read: vi.fn(async () => ({ proxy: '' })) } as never,
       getYtDlpRuntime: () => ({ version: 'test', executable: '/tmp/yt-dlp', prefixArgs: [], env: {} }),
+      assertExternalUrl: async url => new URL(url.toString()),
       runYtDlp: vi.fn(async () => JSON.stringify({ title: '无字幕视频' }))
     });
 
@@ -503,6 +507,196 @@ describe('wechat article creator template', () => {
       signal: new AbortController().signal,
       reportProgress: vi.fn()
     })).rejects.toMatchObject({ code: 'creator_source_transcript_missing' });
+  });
+
+  it('rejects non-http(s) source link protocols in the template schema', () => {
+    const template = createDefaultCreatorTemplateRegistry().get('wechat-article', 1);
+    for (const url of ['file:///etc/passwd', 'javascript:alert(1)', 'ftp://example.com/file']) {
+      expect(template.inputSchema.safeParse({
+        sourceLinks: [{ id: 'bad', url, kind: 'webpage', label: 'bad' }]
+      }).success).toBe(false);
+    }
+  });
+
+  it('blocks SSRF webpage, video, and caption targets including metadata and loopback IPs', async () => {
+    const fetchService = vi.fn();
+    const runYtDlp = vi.fn();
+    const extractor = createArticleSourceExtractor({
+      configStore: { read: vi.fn(async () => ({ proxy: '' })) } as never,
+      getYtDlpRuntime: () => ({ version: 'test', executable: '/tmp/yt-dlp', prefixArgs: [], env: {} }),
+      runYtDlp,
+      fetchService: fetchService as never
+    });
+    for (const url of [
+      'http://127.0.0.1:8080/secret',
+      'http://169.254.169.254/latest/meta-data/',
+      'http://[::ffff:127.0.0.1]/secret',
+      'http://10.0.0.5/internal',
+      'http://0x7f000001/secret',
+      'file:///etc/passwd'
+    ]) {
+      await expect(extractor.extract({
+        links: [{ id: 'ssrf', url, kind: 'webpage', label: 'ssrf' }],
+        documents: [],
+        workdir: '/tmp',
+        signal: new AbortController().signal,
+        reportProgress: vi.fn()
+      })).rejects.toMatchObject({ code: 'creator_source_unavailable' });
+    }
+    expect(fetchService).not.toHaveBeenCalled();
+
+    await expect(extractor.extract({
+      links: [{ id: 'arg-inj', url: '--exec=id', kind: 'video', label: 'bad' }],
+      documents: [],
+      workdir: '/tmp',
+      signal: new AbortController().signal,
+      reportProgress: vi.fn()
+    })).rejects.toMatchObject({ code: 'creator_source_unavailable' });
+    expect(runYtDlp).not.toHaveBeenCalled();
+
+    runYtDlp.mockResolvedValueOnce(JSON.stringify({
+      title: 'bad caption',
+      subtitles: { en: [{ ext: 'vtt', url: 'http://169.254.169.254/latest/meta-data/' }] }
+    }));
+    await expect(extractor.extract({
+      links: [{ id: 'cap-ssrf', url: 'https://www.youtube.com/watch?v=test', kind: 'video', label: 'YouTube' }],
+      documents: [],
+      workdir: '/tmp',
+      signal: new AbortController().signal,
+      reportProgress: vi.fn()
+    })).rejects.toMatchObject({ code: 'creator_source_unavailable' });
+    expect(fetchService).not.toHaveBeenCalled();
+
+    // Redirect from a validated public URL to metadata must be blocked before the second hop.
+    const redirectFetch = vi.fn(async () => new Response(null, {
+      status: 302,
+      headers: { Location: 'http://169.254.169.254/latest/meta-data/' }
+    }));
+    const redirectExtractor = createArticleSourceExtractor({
+      configStore: { read: vi.fn(async () => ({ proxy: '' })) } as never,
+      fetchService: redirectFetch as never
+    });
+    await expect(redirectExtractor.extract({
+      links: [{ id: 'redir', url: 'https://93.184.216.34/start', kind: 'webpage', label: 'redir' }],
+      documents: [],
+      workdir: '/tmp',
+      signal: new AbortController().signal,
+      reportProgress: vi.fn()
+    })).rejects.toMatchObject({ code: 'creator_source_unavailable' });
+    expect(redirectFetch).toHaveBeenCalledTimes(1);
+    expect(redirectFetch).toHaveBeenCalledWith(expect.objectContaining({ redirect: 'manual' }));
+  });
+
+  it('passes -- and the validating loopback proxy before the URL, blocks SSRF via proxy, and bounds stdout/stderr in runYtDlp', async () => {
+    workRoot = await mkdtemp(join(tmpdir(), 'wechat-article-ytdlp-'));
+    const captureScript = join(workRoot, 'capture.mjs');
+    const floodScript = join(workRoot, 'flood.mjs');
+    const stderrScript = join(workRoot, 'stderr.mjs');
+    const ssrfProbeScript = join(workRoot, 'ssrf-probe.mjs');
+    await writeFile(captureScript, 'console.log(JSON.stringify({ argv: process.argv.slice(2), httpProxy: process.env.HTTP_PROXY, noProxy: process.env.NO_PROXY }));\n');
+    await writeFile(floodScript, 'process.stdout.write("a".repeat(17 * 1024 * 1024));\n');
+    await writeFile(stderrScript, 'process.stderr.write("e".repeat(70 * 1024)); process.exit(1);\n');
+    await writeFile(ssrfProbeScript, [
+      'import { request } from "node:http";',
+      'const proxy = new URL(process.env.HTTP_PROXY);',
+      'const req = request({ host: proxy.hostname, port: Number(proxy.port), method: "GET", path: "http://169.254.169.254/latest/meta-data/" }, res => {',
+      '  res.resume();',
+      '  console.log(JSON.stringify({ status: res.statusCode }));',
+      '});',
+      'req.on("error", err => { console.error(err.message); process.exit(2); });',
+      'req.end();'
+    ].join('\n'));
+    const output = await runYtDlp(
+      { version: 'test', executable: process.execPath, prefixArgs: [captureScript], env: {} },
+      'https://example.com/watch?v=1',
+      '',
+      new AbortController().signal
+    );
+    const parsed = JSON.parse(output) as { argv: string[]; httpProxy: string; noProxy: string };
+    const separator = parsed.argv.indexOf('--');
+    const proxyFlag = parsed.argv.indexOf('--proxy');
+    expect(separator).toBeGreaterThan(-1);
+    expect(parsed.argv[separator + 1]).toBe('https://example.com/watch?v=1');
+    expect(proxyFlag).toBeGreaterThan(-1);
+    expect(parsed.argv[proxyFlag + 1]).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/);
+    expect(parsed.httpProxy).toBe(parsed.argv[proxyFlag + 1]);
+    expect(parsed.noProxy).toBe('');
+
+    const ssrfProbe = JSON.parse(await runYtDlp(
+      { version: 'test', executable: process.execPath, prefixArgs: [ssrfProbeScript], env: {} },
+      'https://example.com/watch?v=probe',
+      '',
+      new AbortController().signal
+    )) as { status: number };
+    expect(ssrfProbe.status).toBe(403);
+
+    await expect(runYtDlp(
+      { version: 'test', executable: process.execPath, prefixArgs: [captureScript], env: {} },
+      'file:///etc/passwd',
+      '',
+      new AbortController().signal
+    )).rejects.toMatchObject({ code: 'creator_source_unavailable' });
+
+    await expect(runYtDlp(
+      { version: 'test', executable: process.execPath, prefixArgs: [floodScript], env: {} },
+      'https://example.com/watch?v=2',
+      '',
+      new AbortController().signal
+    )).rejects.toMatchObject({ code: 'creator_source_unavailable' });
+
+    await expect(runYtDlp(
+      { version: 'test', executable: process.execPath, prefixArgs: [stderrScript], env: {} },
+      'https://example.com/watch?v=3',
+      '',
+      new AbortController().signal
+    )).rejects.toMatchObject({
+      code: 'creator_source_unavailable',
+      message: 'e'.repeat(500)
+    });
+  });
+
+  it('filters non-http(s) source links in the executor and wraps malformed redirect Location headers', async () => {
+    workRoot = await mkdtemp(join(tmpdir(), 'wechat-article-executor-filter-'));
+    const extract = vi.fn(async () => []);
+    const executor = createWechatArticleExecutor({
+      sourceExtractor: { extract },
+      model: {
+        generateTopics: vi.fn(),
+        generateOutline: vi.fn(),
+        generateArticle: vi.fn()
+      }
+    });
+    await executor.run(stageInput({
+      stageId: 'sources',
+      workdir: workRoot,
+      state: {
+        sourceLinks: [
+          { id: 'bad-file', url: 'file:///etc/passwd', kind: 'webpage', label: 'file' },
+          { id: 'bad-js', url: 'javascript:alert(1)', kind: 'webpage', label: 'js' },
+          { id: 'bad-raw', url: 'not-a-url', kind: 'webpage', label: 'invalid' },
+          { id: 'ok', url: 'https://93.184.216.34/post', kind: 'webpage', label: 'ok' }
+        ]
+      },
+      inputArtifacts: []
+    }));
+    expect(extract).toHaveBeenCalledWith(expect.objectContaining({
+      links: [{ id: 'ok', url: 'https://93.184.216.34/post', kind: 'webpage', label: 'ok' }]
+    }));
+
+    const malformedRedirectExtractor = createArticleSourceExtractor({
+      configStore: { read: vi.fn(async () => ({ proxy: '' })) } as never,
+      fetchService: vi.fn(async () => new Response(null, {
+        status: 302,
+        headers: { Location: 'http://[::1' }
+      })) as never
+    });
+    await expect(malformedRedirectExtractor.extract({
+      links: [{ id: 'malformed-redir', url: 'https://93.184.216.34/start', kind: 'webpage', label: 'redir' }],
+      documents: [],
+      workdir: workRoot,
+      signal: new AbortController().signal,
+      reportProgress: vi.fn()
+    })).rejects.toMatchObject({ code: 'creator_source_unavailable' });
   });
 });
 

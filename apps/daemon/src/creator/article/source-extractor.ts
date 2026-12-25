@@ -4,12 +4,21 @@ import { readFile } from 'node:fs/promises';
 import { extname } from 'node:path';
 import type { CreatorServicesConfigStore } from '../../creator-services/config-store.js';
 import { fetchCreatorService } from '../../creator-services/upstream-fetch.js';
+import {
+  resolveSafeExternalTarget,
+  startValidatingHttpProxy,
+  type ExternalUrlPolicy,
+  type ResolvedSafeExternalTarget
+} from '../../security/network-guard.js';
 import { CreatorExecutorError } from '../executor.js';
-import { spawnCreatorProcess } from '../process-tree.js';
+import { spawnCreatorProcess, terminateProcessTree } from '../process-tree.js';
 import { withYtDlpProxy } from '../yt-dlp/args.js';
 import type { YtDlpRuntime } from '../yt-dlp/runtime.js';
 
 const MAX_SOURCE_CHARS = 50_000;
+const MAX_REDIRECTS = 5;
+const MAX_YT_DLP_STDOUT_BYTES = 16 * 1024 * 1024;
+const MAX_YT_DLP_STDERR_BYTES = 64 * 1024;
 const require = createRequire(import.meta.url);
 let pdfParser: ((buffer: Buffer) => Promise<{ text: string }>) | undefined;
 
@@ -28,8 +37,17 @@ export function createArticleSourceExtractor(input: {
   getYtDlpRuntime?(): YtDlpRuntime | undefined;
   runYtDlp?: typeof runYtDlp;
   fetchService?: typeof fetchCreatorService;
+  assertExternalUrl?: (url: string | URL) => Promise<URL>;
 }) {
   const fetchService = input.fetchService ?? fetchCreatorService;
+  const resolveTarget = input.assertExternalUrl
+    ? async (url: string | URL): Promise<{ url: URL; pinnedTarget?: ResolvedSafeExternalTarget }> => ({
+        url: await input.assertExternalUrl!(url)
+      })
+    : async (url: string | URL): Promise<{ url: URL; pinnedTarget?: ResolvedSafeExternalTarget }> => {
+        const pinnedTarget = await resolveSafeExternalTarget(url);
+        return { url: pinnedTarget.url, pinnedTarget };
+      };
   const readVideoMetadata = input.runYtDlp ?? runYtDlp;
   return {
     async extract(request: {
@@ -57,9 +75,10 @@ export function createArticleSourceExtractor(input: {
               request.signal,
               input.getYtDlpRuntime?.(),
               readVideoMetadata,
-              fetchService
+              fetchService,
+              resolveTarget
             )
-          : await extractWebpage(link, config.proxy, request.signal, fetchService));
+          : await extractWebpage(link, config.proxy, request.signal, fetchService, resolveTarget));
         completed += 1;
       }
       for (const artifact of request.documents) {
@@ -78,26 +97,80 @@ export function createArticleSourceExtractor(input: {
   };
 }
 
+async function validateSourceUrl(
+  rawUrl: string,
+  resolveTarget: (url: string | URL) => Promise<{ url: URL; pinnedTarget?: ResolvedSafeExternalTarget }>,
+  label: string
+): Promise<{ url: URL; pinnedTarget?: ResolvedSafeExternalTarget }> {
+  try {
+    return await resolveTarget(rawUrl);
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    throw new CreatorExecutorError('creator_source_unavailable', `Blocked or unsupported ${label} URL: ${reason}`);
+  }
+}
+
+async function fetchExternalWithSafeRedirects(input: {
+  url: string;
+  headers: Record<string, string>;
+  proxy: string;
+  signal: AbortSignal;
+  maxResponseBytes: number;
+  fetchService: typeof fetchCreatorService;
+  resolveTarget: (url: string | URL) => Promise<{ url: URL; pinnedTarget?: ResolvedSafeExternalTarget }>;
+  label: string;
+}): Promise<Response> {
+  let current = await validateSourceUrl(input.url, input.resolveTarget, input.label);
+  for (let hop = 0; hop <= MAX_REDIRECTS; hop += 1) {
+    const response = await input.fetchService({
+      endpoint: current.url,
+      method: 'GET',
+      headers: input.headers,
+      proxy: input.proxy,
+      signal: input.signal,
+      redirect: 'manual',
+      maxResponseBytes: input.maxResponseBytes,
+      ...(current.pinnedTarget === undefined ? {} : { pinnedTarget: current.pinnedTarget })
+    });
+    if (response.status >= 300 && response.status < 400) {
+      const location = response.headers.get('location');
+      await response.body?.cancel().catch(() => undefined);
+      if (!location || hop === MAX_REDIRECTS) {
+        throw new CreatorExecutorError('creator_source_unavailable', `Too many or invalid redirects for ${input.label}`);
+      }
+      let nextUrl: string;
+      try {
+        nextUrl = new URL(location, current.url).toString();
+      } catch {
+        throw new CreatorExecutorError('creator_source_unavailable', `Invalid redirect target for ${input.label}`);
+      }
+      current = await validateSourceUrl(nextUrl, input.resolveTarget, input.label);
+      continue;
+    }
+    return response;
+  }
+  throw new CreatorExecutorError('creator_source_unavailable', `Too many redirects for ${input.label}`);
+}
+
 async function extractWebpage(
   link: WechatArticleSourceLink,
   proxy: string,
   signal: AbortSignal,
-  fetchService: typeof fetchCreatorService
+  fetchService: typeof fetchCreatorService,
+  resolveTarget: (url: string | URL) => Promise<{ url: URL; pinnedTarget?: ResolvedSafeExternalTarget }>
 ): Promise<ExtractedArticleSource> {
-  const endpoint = new URL(link.url);
-  if (endpoint.protocol !== 'http:' && endpoint.protocol !== 'https:') {
-    throw new CreatorExecutorError('creator_source_unavailable', `Unsupported webpage URL: ${link.url}`);
-  }
-  const response = await fetchService({
-    endpoint,
-    method: 'GET',
+  const response = await fetchExternalWithSafeRedirects({
+    url: link.url,
     headers: {
       Accept: 'text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.5',
       'User-Agent': 'OpenCreator/1.0'
     },
     proxy,
     signal,
-    maxResponseBytes: 5 * 1024 * 1024
+    maxResponseBytes: 5 * 1024 * 1024,
+    fetchService,
+    resolveTarget,
+    label: 'webpage'
   });
   if (!response.ok) {
     throw new CreatorExecutorError(
@@ -128,7 +201,8 @@ async function extractVideo(
   signal: AbortSignal,
   runtime: YtDlpRuntime | undefined,
   readVideoMetadata: typeof runYtDlp,
-  fetchService: typeof fetchCreatorService
+  fetchService: typeof fetchCreatorService,
+  resolveTarget: (url: string | URL) => Promise<{ url: URL; pinnedTarget?: ResolvedSafeExternalTarget }>
 ): Promise<ExtractedArticleSource> {
   if (runtime === undefined) {
     throw new CreatorExecutorError(
@@ -136,7 +210,8 @@ async function extractVideo(
       'Video sources require the yt-dlp runtime component'
     );
   }
-  const payload = JSON.parse(await readVideoMetadata(runtime, link.url, proxy, signal)) as Record<string, unknown>;
+  const safeVideoTarget = await validateSourceUrl(link.url, resolveTarget, 'video');
+  const payload = JSON.parse(await readVideoMetadata(runtime, safeVideoTarget.url.toString(), proxy, signal)) as Record<string, unknown>;
   const title = readString(payload.title) ?? link.label ?? link.url;
   const description = readString(payload.description) ?? '';
   const humanCaption = chooseCaption(payload.subtitles);
@@ -148,13 +223,15 @@ async function extractVideo(
       `No subtitles are available for video: ${link.url}`
     );
   }
-  const response = await fetchService({
-    endpoint: new URL(caption.url),
-    method: 'GET',
+  const response = await fetchExternalWithSafeRedirects({
+    url: caption.url,
     headers: { Accept: 'text/vtt,text/plain,application/json,application/xml,*/*' },
     proxy,
     signal,
-    maxResponseBytes: 8 * 1024 * 1024
+    maxResponseBytes: 8 * 1024 * 1024,
+    fetchService,
+    resolveTarget,
+    label: 'subtitle'
   });
   if (!response.ok) {
     throw new CreatorExecutorError(
@@ -212,33 +289,105 @@ async function extractDocument(artifact: CreatorArtifact): Promise<ExtractedArti
   };
 }
 
-function runYtDlp(
+export async function runYtDlp(
   runtime: YtDlpRuntime,
   url: string,
   proxy: string,
-  signal: AbortSignal
+  signal: AbortSignal,
+  options: { policy?: ExternalUrlPolicy } = {}
 ): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const child = spawnCreatorProcess(runtime.executable, [
-      ...runtime.prefixArgs,
-      ...withYtDlpProxy(['--dump-single-json', '--no-playlist', url], proxy)
-    ], {
-      env: { ...process.env, ...runtime.env },
-      stdio: ['ignore', 'pipe', 'pipe']
-    }, signal);
-    let stdout = '';
-    let stderr = '';
-    child.stdout?.on('data', chunk => { stdout += String(chunk); });
-    child.stderr?.on('data', chunk => { stderr += String(chunk); });
-    child.once('error', reject);
-    child.once('close', code => {
-      if (code === 0 && stdout.trim()) resolve(stdout);
-      else reject(new CreatorExecutorError(
-        'creator_source_unavailable',
-        stderr.trim().slice(-500) || `Unable to read video source: ${url}`
-      ));
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    throw new CreatorExecutorError('creator_source_unavailable', `Invalid video URL: ${url}`);
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    throw new CreatorExecutorError('creator_source_unavailable', `Unsupported video URL protocol: ${parsed.protocol}`);
+  }
+  const safeUrl = parsed.toString();
+  const trimmedProxy = proxy.trim();
+  let useValidatingProxy = true;
+  if (trimmedProxy) {
+    let parsedProxy: URL;
+    try {
+      parsedProxy = new URL(trimmedProxy);
+    } catch {
+      throw new CreatorExecutorError('creator_source_unavailable', 'Invalid proxy URL');
+    }
+    if (parsedProxy.protocol !== 'http:' && parsedProxy.protocol !== 'https:') {
+      useValidatingProxy = false;
+    }
+  }
+  const proxyServer = useValidatingProxy
+    ? await startValidatingHttpProxy({
+        ...(trimmedProxy ? { upstreamProxy: trimmedProxy } : {}),
+        ...(options.policy === undefined ? {} : { policy: options.policy })
+      })
+    : undefined;
+  const effectiveProxy = proxyServer?.proxyUrl ?? trimmedProxy;
+  const childEnv: NodeJS.ProcessEnv = {
+    ...process.env,
+    ...runtime.env,
+    ...(proxyServer === undefined
+      ? {}
+      : {
+          HTTP_PROXY: proxyServer.proxyUrl,
+          HTTPS_PROXY: proxyServer.proxyUrl,
+          http_proxy: proxyServer.proxyUrl,
+          https_proxy: proxyServer.proxyUrl,
+          ALL_PROXY: '',
+          all_proxy: '',
+          NO_PROXY: '',
+          no_proxy: ''
+        })
+  };
+  try {
+    return await new Promise((resolve, reject) => {
+      const child = spawnCreatorProcess(runtime.executable, [
+        ...runtime.prefixArgs,
+        ...withYtDlpProxy(['--dump-single-json', '--no-playlist', '--', safeUrl], effectiveProxy)
+      ], {
+        env: childEnv,
+        stdio: ['ignore', 'pipe', 'pipe']
+      }, signal);
+      const stdoutChunks: Buffer[] = [];
+      let stdoutBytes = 0;
+      let stderr = '';
+      let failed = false;
+      child.stdout?.on('data', chunk => {
+        if (failed) return;
+        const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk));
+        stdoutBytes += buf.byteLength;
+        if (stdoutBytes > MAX_YT_DLP_STDOUT_BYTES) {
+          failed = true;
+          void terminateProcessTree(child.pid);
+          reject(new CreatorExecutorError('creator_source_unavailable', 'Video metadata response is too large'));
+          return;
+        }
+        stdoutChunks.push(buf);
+      });
+      child.stderr?.on('data', chunk => {
+        stderr = (stderr + String(chunk)).slice(-MAX_YT_DLP_STDERR_BYTES);
+      });
+      child.once('error', error => {
+        if (failed) return;
+        failed = true;
+        reject(error);
+      });
+      child.once('close', code => {
+        if (failed) return;
+        const stdout = Buffer.concat(stdoutChunks, stdoutBytes).toString('utf8');
+        if (code === 0 && stdout.trim()) resolve(stdout);
+        else reject(new CreatorExecutorError(
+          'creator_source_unavailable',
+          stderr.trim().slice(-500) || `Unable to read video source: ${safeUrl}`
+        ));
+      });
     });
-  });
+  } finally {
+    await proxyServer?.close();
+  }
 }
 
 function chooseCaption(value: unknown): { url: string; ext: string; language: string } | undefined {

@@ -442,6 +442,12 @@ function readSourceLinks(value: CreatorJson | undefined): WechatArticleSourceLin
   return value.flatMap(item => {
     if (!isRecord(item) || typeof item.id !== 'string' || typeof item.url !== 'string') return [];
     if (item.kind !== 'video' && item.kind !== 'webpage') return [];
+    try {
+      const protocol = new URL(item.url).protocol;
+      if (protocol !== 'http:' && protocol !== 'https:') return [];
+    } catch {
+      return [];
+    }
     return [{
       id: item.id,
       url: item.url,

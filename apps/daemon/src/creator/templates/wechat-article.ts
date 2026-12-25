@@ -13,7 +13,14 @@ import type { CreatorTemplateDefinition } from './types.js';
 const record = z.record(z.string(), z.unknown()) as never;
 const sourceLink = z.object({
   id: z.string().min(1).max(128),
-  url: z.string().url().max(2_048),
+  url: z.string().url().max(2_048).refine(value => {
+    try {
+      const protocol = new URL(value).protocol;
+      return protocol === 'http:' || protocol === 'https:';
+    } catch {
+      return false;
+    }
+  }, 'Source URL must use http or https'),
   kind: z.enum(['video', 'webpage']),
   label: z.string().max(256)
 }).strict();
