@@ -4,27 +4,19 @@
 
 - Windows 10/11 x64。
 - NSIS 安装包。
-- 用户本机预先安装 Codex CLI。
+- 默认使用安装包内置、带固定版本与 SHA-256 校验的 Codex Runtime（仅显式 `external` 模式使用用户指定的 `codex.exe`）。
 - OpenCreator 不依赖用户安装 Node.js。
 
 ## 2. Codex 解析规则
 
-Desktop 按以下顺序查找 Codex：
+Desktop 仅按以下模式解析 Codex（不做 `PATH`、`where.exe codex` 或 `%APPDATA%\npm` 自动扫描）：
 
-1. 用户上次真实 Probe 成功的绝对路径。
-2. 当前进程 `PATH`。
-3. `where.exe codex` 返回的绝对路径。
-4. `%APPDATA%\npm`。
-5. `%USERPROFILE%\AppData\Roaming\npm`。
-6. `%USERPROFILE%\.local\bin`。
+1. 默认 `bundled` 模式：使用安装包内带固定版本与 SHA-256 校验的 Codex Runtime。
+2. 显式 `external` 模式：使用用户通过选择器或配置显式指定的 `selectedCodexBin` / `externalCodexBin` 绝对路径。
 
 支持：
 
-- `codex.exe`
-- `codex.cmd`
-- `codex.bat`
-
-`.cmd` 和 `.bat` 由 `cross-spawn` 启动，避免直接使用 Node `spawn` 时无法执行命令包装脚本。
+- `codex.exe`（`validateManualCodexPath` 仅接受 Windows `codex.exe` 可执行文件，不接受 `.cmd` / `.bat` 包装脚本）
 
 ## 3. 本地构建
 
@@ -40,8 +32,7 @@ pnpm desktop:release
 ```text
 apps/desktop/release/
 ├── win-unpacked/
-├── OpenCreator Setup <version>.exe
-├── OpenCreator Setup <version>.exe.blockmap
+├── OpenCreator-<version>-win-x64.exe
 └── latest.yml
 ```
 
@@ -96,41 +87,39 @@ Electron Main 必须异步启动并等待 `taskkill.exe`，不得使用 `spawnSy
 1. 正常退出后无 Daemon 残留。
 2. Probe 超时后无 Codex 残留。
 3. Daemon 被强杀后无 Codex 子进程树残留。
-4. 应用崩溃恢复最多自动重启一次。
+4. 应用崩溃恢复默认按 `[500, 1500, 3000]` ms 退避自动重试最多 3 次。
 
 ## 7. Windows 签名
 
 CI 使用：
 
-- `WINDOWS_CERTIFICATE`
-- `WINDOWS_CERTIFICATE_PASSWORD`
+- `WIN_CSC_LINK`
+- `WIN_CSC_KEY_PASSWORD`
 
 正式发布前验证 Authenticode：
 
 ```powershell
-Get-AuthenticodeSignature ".\OpenCreator Setup <version>.exe" | Format-List
+Get-AuthenticodeSignature ".\OpenCreator-<version>-win-x64.exe" | Format-List
 ```
 
-预期 `Status` 为 `Valid`。没有证书时生成的 unsigned 安装包只能用于内部测试。
+预期 `Status` 为 `Valid`。默认正式构建缺少上述 Secret 时会 fail-closed；仅显式设置 `allow_unsigned_windows=true` 时才生成内部测试用 unsigned 安装包。
 
 ## 8. 验收清单
 
 ### 8.1 CI 自动化
 
-`.github/workflows/desktop-release.yml` 的 `windows-x64` job 必须执行：
+`.github/workflows/desktop-release.yml` 的 `windows-x64` job 当前执行：
 
-1. `pnpm test`。
-2. `pnpm typecheck`。
-3. `pnpm desktop:release` 生成 NSIS、blockmap、`latest.yml` 和构建清单。
-4. `pnpm --filter @opencreator/desktop e2e:package:smoke`，覆盖真实 App Runtime、平台能力、代理、恢复、安全和进程回收；完整共享套件由 macOS arm64 候选执行。
-5. `pnpm --filter @opencreator/desktop verify:package`，由打包脚本自动调用。
-6. 上传安装包、更新元数据和构建清单。
+1. 前置 `verify` job 校验同一提交最近一次已完成的 `ci.yml` 为 `success`。
+2. 默认在配置 `WIN_CSC_LINK` / `WIN_CSC_KEY_PASSWORD` 时运行 `pnpm desktop:release` 生成签名 NSIS、`latest.yml` 与构建清单，并由 `verify-package.mjs` 检查 `Get-AuthenticodeSignature` 为 `Valid`；仅显式设置 `allow_unsigned_windows=true` 时清除签名环境变量并运行 `pnpm desktop:dist`。
+3. 上传安装包、更新元数据与构建诊断 Artifact。
+4. 当前 `desktop-release.yml` 尚未在 CI 中执行 Windows `e2e:package:smoke`，需要在具备 Windows runner 后实机验收。
 
 工作流已经通过 actionlint 1.7.7 静态检查，但截至 2026-07-16 尚未在 GitHub Actions Windows runner 实际执行，因此不能标记为 `PASS`。
 
 ### 8.2 实机验收
 
-1. 终端执行 `where.exe codex` 能找到与 Desktop 相同路径。
+1. 默认 `bundled` 模式下验证安装包内置 Codex Runtime 校验通过（仅显式 `external` 模式验证所选 `codex.exe`）。
 2. 真实 hello Probe 成功。
 3. Probe 失败进入诊断页，不显示登录页面。
 4. Dashboard JSON、SSE 和二进制代理正常。

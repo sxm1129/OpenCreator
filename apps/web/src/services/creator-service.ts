@@ -340,26 +340,30 @@ export function createCreatorService(client: ClientLike) {
         if (reader === undefined) throw new Error('Creator event stream is unavailable');
         const decoder = new TextDecoder();
         let buffered = '';
-        while (!controller.signal.aborted) {
-          const item = await reader.read();
-          if (item.done) break;
-          buffered += decoder.decode(item.value, { stream: true });
-          let boundary = buffered.indexOf('\n\n');
-          while (boundary >= 0) {
-            const frame = buffered.slice(0, boundary);
-            buffered = buffered.slice(boundary + 2);
-            const event = parseCreatorSseFrame(frame);
-            if (event !== undefined) {
-              const consumed = consumedEventIds.get(jobId) ?? new Set<string>();
-              consumedEventIds.set(jobId, consumed);
-              lastEventIdByJob.set(jobId, event.id);
-              if (!consumed.has(event.id)) {
-                consumed.add(event.id);
-                onEvent(event);
+        try {
+          while (!controller.signal.aborted) {
+            const item = await reader.read();
+            if (item.done) break;
+            buffered += decoder.decode(item.value, { stream: true });
+            let boundary = findSseBoundary(buffered);
+            while (boundary.index >= 0) {
+              const frame = buffered.slice(0, boundary.index);
+              buffered = buffered.slice(boundary.index + boundary.length);
+              const event = parseCreatorSseFrame(frame);
+              if (event !== undefined) {
+                const consumed = getOrCreateConsumedIds(consumedEventIds, jobId);
+                setBoundedMapEntry(lastEventIdByJob, jobId, event.id, MAX_TRACKED_SSE_JOBS);
+                if (!consumed.has(event.id)) {
+                  addBoundedSetEntry(consumed, event.id, MAX_CONSUMED_SSE_EVENTS_PER_JOB);
+                  onEvent(event);
+                }
               }
+              boundary = findSseBoundary(buffered);
             }
-            boundary = buffered.indexOf('\n\n');
           }
+        } finally {
+          if (controller.signal.aborted) await reader.cancel().catch(() => undefined);
+          reader.releaseLock();
         }
         if (!controller.signal.aborted) onDisconnect();
       })().catch(error => {
@@ -372,11 +376,64 @@ export function createCreatorService(client: ClientLike) {
 
 export type CreatorWebService = ReturnType<typeof createCreatorService>;
 
+const MAX_TRACKED_SSE_JOBS = 200;
+const MAX_CONSUMED_SSE_EVENTS_PER_JOB = 1000;
+
+function findSseBoundary(buffer: string): { index: number; length: number } {
+  const lf = buffer.indexOf('\n\n');
+  const crlf = buffer.indexOf('\r\n\r\n');
+  if (lf < 0 && crlf < 0) return { index: -1, length: 0 };
+  if (lf < 0) return { index: crlf, length: 4 };
+  if (crlf < 0) return { index: lf, length: 2 };
+  return crlf < lf ? { index: crlf, length: 4 } : { index: lf, length: 2 };
+}
+
+function getOrCreateConsumedIds(store: Map<string, Set<string>>, jobId: string): Set<string> {
+  const existing = store.get(jobId);
+  if (existing !== undefined) {
+    store.delete(jobId);
+    store.set(jobId, existing);
+    return existing;
+  }
+  const next = new Set<string>();
+  setBoundedMapEntry(store, jobId, next, MAX_TRACKED_SSE_JOBS);
+  return next;
+}
+
+function setBoundedMapEntry<K, V>(map: Map<K, V>, key: K, value: V, maxSize: number): void {
+  if (map.has(key)) map.delete(key);
+  map.set(key, value);
+  while (map.size > maxSize) {
+    const oldest = map.keys().next().value;
+    if (oldest === undefined) break;
+    map.delete(oldest);
+  }
+}
+
+function addBoundedSetEntry(set: Set<string>, value: string, maxSize: number): void {
+  set.add(value);
+  while (set.size > maxSize) {
+    const oldest = set.values().next().value;
+    if (oldest === undefined) break;
+    set.delete(oldest);
+  }
+}
+
 function parseCreatorSseFrame(frame: string): CreatorEventEnvelope | undefined {
-  const lines = frame.split('\n');
-  const id = lines.find(line => line.startsWith('id: '))?.slice(4).trim();
-  const data = lines.find(line => line.startsWith('data: '))?.slice(6);
-  if (id === undefined || data === undefined) return undefined;
-  const parsed = JSON.parse(data) as CreatorEventEnvelope;
-  return parsed.id === id ? parsed : undefined;
+  let id: string | undefined;
+  const dataLines: string[] = [];
+  for (const rawLine of frame.split(/\r\n|\n|\r/)) {
+    if (rawLine.startsWith(':')) continue;
+    if (rawLine.startsWith('id:')) id = rawLine.slice(3).trim();
+    else if (rawLine.startsWith('data:')) dataLines.push(rawLine.slice(5).trimStart());
+  }
+  if (id === undefined || dataLines.length === 0) return undefined;
+  try {
+    const parsed = JSON.parse(dataLines.join('\n')) as Partial<CreatorEventEnvelope>;
+    return parsed !== null && typeof parsed === 'object' && parsed.id === id
+      ? parsed as CreatorEventEnvelope
+      : undefined;
+  } catch {
+    return undefined;
+  }
 }

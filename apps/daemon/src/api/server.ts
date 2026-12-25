@@ -713,7 +713,7 @@ export async function buildServer(input: BuildServerInput) {
   };
   const creatorTelemetry = createCreatorTelemetrySink({
     outbox: creatorTelemetryOutbox,
-    enabled: process.env.OPENCREATOR_TELEMETRY_ENABLED !== '0',
+    enabled: process.env.OPENCREATOR_TELEMETRY_ENABLED === '1',
     readStartAccount() {
       const authState = telemetryAuthState();
       const accountId = authState === 'signed_in' ? gatewayAccount.peekState().account?.id : undefined;

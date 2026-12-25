@@ -229,11 +229,18 @@ function LegacyAutoClipWorkspace(props: AutoClipWorkspaceProps) {
         'auto-clip.load-result-preview',
         l('视频切片预览加载失败，请稍后重试。', 'Clip previews failed to load. Try again later.')
       );
+      if (!active) {
+        URL.revokeObjectURL(objectUrl);
+        return [artifact.id, ''] as const;
+      }
       objectUrls.push(objectUrl);
       return [artifact.id, objectUrl] as const;
     })).then(entries => {
-      if (active) setExportUrls(Object.fromEntries(entries));
-    }).catch(() => undefined);
+      if (active) setExportUrls(Object.fromEntries(entries.filter(([, url]) => url)));
+    }).catch(() => {
+      active = false;
+      objectUrls.splice(0).forEach(url => URL.revokeObjectURL(url));
+    });
     return () => {
       active = false;
       objectUrls.forEach(url => URL.revokeObjectURL(url));

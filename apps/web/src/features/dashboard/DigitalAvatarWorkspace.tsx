@@ -82,8 +82,12 @@ export default function DigitalAvatarWorkspace(props: { onBack(): void; promptHi
       l('人物照片预览失败，请重新选择图片。', 'The presenter preview failed. Select the image again.'),
       () => URL.createObjectURL(avatarFile)
     ).then(url => {
+      if (!active) {
+        URL.revokeObjectURL(url);
+        return;
+      }
       objectUrl = url;
-      if (active) setAvatarUrl(url);
+      setAvatarUrl(url);
     }).catch(() => {
       if (active) {
         setAvatarUrl('');

@@ -208,12 +208,18 @@ async function main(): Promise<void> {
       console.error(`Failed to close daemon after parent request: ${String(error)}`);
     }
   });
-  emitParentMessage({
+  const sentToParent = emitParentMessage({
     type: 'opencreator_daemon_ready',
     address,
     token
   });
-  console.log(JSON.stringify({ address, token }));
+  if (!sentToParent) {
+    console.log(JSON.stringify(
+      process.env.OPENCREATOR_PRINT_RUNTIME_TOKEN === '1'
+        ? { address, token }
+        : { address }
+    ));
+  }
   if (shouldRunAvailabilityProbe) {
     const controller = new AbortController();
     cancelAvailabilityProbe = () => controller.abort();
@@ -371,7 +377,7 @@ function emitBootstrapError(input: {
   console.log(JSON.stringify(event));
 }
 
-function emitParentMessage(message: Record<string, unknown>): void {
+function emitParentMessage(message: Record<string, unknown>): boolean {
   const parentPort = (
     process as NodeJS.Process & {
       parentPort?: {
@@ -379,10 +385,13 @@ function emitParentMessage(message: Record<string, unknown>): void {
       };
     }
   ).parentPort;
+  if (parentPort === undefined) return false;
   try {
-    parentPort?.postMessage(message);
+    parentPort.postMessage(message);
+    return true;
   } catch {
     // stdout remains the compatibility transport for standalone Daemon use.
+    return false;
   }
 }
 

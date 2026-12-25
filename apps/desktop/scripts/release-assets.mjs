@@ -226,7 +226,7 @@ export function renderReleaseNotes({ version, repository, highlights = '' }) {
     '',
     `[SHA-256 Checksums](${downloadRoot}/SHA256SUMS.txt)`,
     '',
-    'The macOS installers are signed and notarized. The Windows installer is currently not Authenticode-signed; verify its SHA-256 checksum before installation.',
+    'The macOS installers are signed and notarized. Official Windows installers are Authenticode-signed; if installing an unsigned internal-test build, verify its SHA-256 checksum first.',
     '',
     '<details>',
     '<summary>Automatic Update Assets</summary>',

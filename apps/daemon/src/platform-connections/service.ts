@@ -293,8 +293,7 @@ function cookieSnapshot(cookies: PlatformCookie[], platform: ConnectionPlatform)
   return serializePlatformCookies(cookies, platform).split('\n').sort().join('\n');
 }
 function publicConnectionError(error: unknown): string {
-  const message = error instanceof Error ? error.message : '';
-  return error instanceof PublicPlatformConnectionError || /^[\u4e00-\u9fff]/.test(message)
-    ? message
+  return error instanceof PublicPlatformConnectionError
+    ? error.message
     : 'Could not read the browser session. Try again or select another browser profile.';
 }

@@ -117,6 +117,8 @@ export function SchedulesView(props: SchedulesViewProps) {
     [props.currentProjectId, props.projects]
   );
 
+  const lRef = useRef(l);
+  lRef.current = l;
   const loadSchedules = useCallback(async (showLoading: boolean) => {
     if (!props.connected || props.service === null) return;
     const generation = ++requestGenerationRef.current;
@@ -129,8 +131,8 @@ export function SchedulesView(props: SchedulesViewProps) {
       pageIssues.resolveOperation('schedules.load');
     } catch (cause) {
       if (generation !== requestGenerationRef.current) return;
-      setLoadError('无法加载定时任务');
-      pageIssues.captureOperationFailure('schedules.load', cause, l("无法加载定时任务，请重试。", "Unable to load the scheduled task, please try again."), { retryable: true });
+      setLoadError(lRef.current("无法加载定时任务", "Unable to load scheduled tasks"));
+      pageIssues.captureOperationFailure('schedules.load', cause, lRef.current("无法加载定时任务，请重试。", "Unable to load the scheduled task, please try again."), { retryable: true });
     } finally {
       if (generation === requestGenerationRef.current && showLoading) setLoading(false);
     }

@@ -11,7 +11,7 @@ import type { DesktopSettings } from '../shared/types.js';
 const defaultSettings: DesktopSettings = {
   closeBehavior: 'hide',
   notificationsEnabled: true,
-  telemetryEnabled: true
+  telemetryEnabled: false
 };
 
 export type SettingsStore = {
@@ -103,7 +103,7 @@ function normalizeSettings(value: unknown): DesktopSettings {
   const settings: DesktopSettings = {
     closeBehavior,
     notificationsEnabled: value.notificationsEnabled !== false,
-    telemetryEnabled: value.telemetryEnabled !== false
+    telemetryEnabled: value.telemetryEnabled === true
   };
   if (
     typeof value.telemetryInstallId === 'string'

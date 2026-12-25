@@ -48,6 +48,7 @@ export function startUpdater(input: {
   const isPackaged = input.isPackaged ?? app.isPackaged;
   let state: DesktopUpdaterState = 'idle';
   let disposed = false;
+  let downloadedInfo: { version: string } | undefined;
   let activeOperation: Promise<void> | undefined;
   let recoveryWork: Promise<void> | undefined;
   const showMessageBox = input.showMessageBox
@@ -118,9 +119,15 @@ export function startUpdater(input: {
     input.beforeQuitForInstall?.();
   };
   const onAvailable = (info: { version: string }) => {
-    if (disposed || state === 'downloading' || state === 'installing') return;
+    if (
+      disposed
+      || activeOperation !== undefined
+      || ['downloading', 'downloaded', 'preparing_install', 'installing'].includes(state)
+    ) {
+      return;
+    }
     state = 'available';
-    activeOperation = (async () => {
+    const operation = (async () => {
       try {
         const choice = await showMessageBox({
           type: 'info',
@@ -131,20 +138,23 @@ export function startUpdater(input: {
           defaultId: 0,
           cancelId: 1
         });
-        if (choice.response !== 0 || disposed) return;
+        if (choice.response !== 0 || disposed) {
+          if (!disposed && state === 'available') state = 'idle';
+          return;
+        }
         state = 'downloading';
         await updater.downloadUpdate();
       } catch (error) {
+        if (['downloaded', 'preparing_install', 'installing'].includes(state)) return;
         await fail('Desktop update download failed', error);
       }
     })().finally(() => {
-      activeOperation = undefined;
+      if (activeOperation === operation) activeOperation = undefined;
     });
+    activeOperation = operation;
   };
-  const onDownloaded = (info: { version: string }) => {
-    if (disposed) return;
-    state = 'downloaded';
-    activeOperation = (async () => {
+  const promptInstall = (info: { version: string }) => {
+    const operation = (async () => {
       try {
         const choice = await showMessageBox({
           type: 'info',
@@ -168,8 +178,15 @@ export function startUpdater(input: {
         await fail('Desktop update install preparation failed', error, true);
       }
     })().finally(() => {
-      activeOperation = undefined;
+      if (activeOperation === operation) activeOperation = undefined;
     });
+    activeOperation = operation;
+  };
+  const onDownloaded = (info: { version: string }) => {
+    if (disposed) return;
+    downloadedInfo = info;
+    state = 'downloaded';
+    promptInstall(info);
   };
 
   updater.on('error', onError);
@@ -179,13 +196,12 @@ export function startUpdater(input: {
   nativeUpdater.on('before-quit-for-update', onBeforeQuitForUpdate);
 
   const checkNow = async () => {
-    if (
-      disposed
-      || activeOperation !== undefined
-      || !['idle', 'error'].includes(state)
-      || state === 'installing'
-      || state === 'preparing_install'
-    ) {
+    if (disposed || activeOperation !== undefined) return;
+    if (state === 'downloaded' && downloadedInfo !== undefined) {
+      promptInstall(downloadedInfo);
+      return;
+    }
+    if (!['idle', 'error'].includes(state)) {
       return;
     }
     state = 'checking';

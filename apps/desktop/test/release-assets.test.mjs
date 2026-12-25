@@ -150,7 +150,8 @@ describe('Desktop release assets', () => {
     expect(notes).toContain('KrillinAI-Server-3.0.0-linux-x64.tar.gz');
     expect(notes).toContain('KrillinAI-CLI-3.0.0-mac-arm64.tar.gz');
     expect(notes).toContain('macOS Apple Silicon');
-    expect(notes).toContain('Authenticode');
+    expect(notes).toContain('Official Windows installers are Authenticode-signed');
+    expect(notes).not.toContain('currently not Authenticode-signed');
     expect(notes).toContain('## What\'s New\n\n- Added Creator workflows.');
     expect(notes).toContain('## OpenCreator Desktop');
     expect(notes).toContain('| Platform | Installer |');

@@ -233,6 +233,56 @@ describe('creator web service', () => {
     await Promise.resolve();
     expect(onDisconnect).not.toHaveBeenCalled();
   });
+
+  it('survives malformed JSON frames and parses CRLF and compact multi-line data frames', async () => {
+    const valid = {
+      id: 'agent:2',
+      jobId: 'job_2',
+      revision: 3,
+      kind: 'agent_item_changed',
+      payload: {},
+      createdAt: '2026-08-21T00:00:00.000Z'
+    } as const;
+    const serialized = JSON.stringify(valid);
+    const splitAt = serialized.indexOf(',') + 1;
+    const stream = [
+      'id:bad\r\ndata:{not-json\r\n\r\n',
+      `id:agent:2\r\ndata:${serialized.slice(0, splitAt)}\r\ndata:${serialized.slice(splitAt)}\r\n\r\n`
+    ].join('');
+    const service = createCreatorService({
+      get: vi.fn(),
+      post: vi.fn(),
+      delete: vi.fn(),
+      rawGet: vi.fn(async () => new Response(stream))
+    });
+    const received: string[] = [];
+    await subscribeUntilDisconnect(service, 'job_2', event => received.push(event.id));
+    expect(received).toEqual(['agent:2']);
+  });
+
+  it('bounds deduplication history across many SSE events', async () => {
+    const frames = Array.from({ length: 1005 }, (_, index) => {
+      const id = `evt:${index}`;
+      const payload = { id, jobId: 'job_cap', revision: index, kind: 'agent_item_changed', payload: {}, createdAt: '2026-08-21T00:00:00.000Z' };
+      return `id: ${id}\ndata: ${JSON.stringify(payload)}\n\n`;
+    }).join('');
+    const replayFirst = `id: evt:0\ndata: ${JSON.stringify({ id: 'evt:0', jobId: 'job_cap', revision: 0, kind: 'agent_item_changed', payload: {}, createdAt: '2026-08-21T00:00:00.000Z' })}\n\n`;
+    const service = createCreatorService({
+      get: vi.fn(),
+      post: vi.fn(),
+      delete: vi.fn(),
+      rawGet: vi.fn()
+        .mockResolvedValueOnce(new Response(frames))
+        .mockResolvedValueOnce(new Response(replayFirst))
+    });
+    const received: string[] = [];
+    await subscribeUntilDisconnect(service, 'job_cap', event => received.push(event.id));
+    expect(received).toHaveLength(1005);
+    await subscribeUntilDisconnect(service, 'job_cap', event => received.push(event.id));
+    // evt:0 was evicted once the per-job dedup ring exceeded 1000 IDs.
+    expect(received.at(-1)).toBe('evt:0');
+    expect(received).toHaveLength(1006);
+  });
 });
 
 function subscribeUntilDisconnect(

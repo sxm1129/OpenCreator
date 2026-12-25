@@ -113,4 +113,54 @@ describe('diagnostics redactor', () => {
     for (const secret of secrets) expect(redacted).not.toContain(secret);
     expect(redacted).toContain('[REDACTED]');
   });
+
+  it('redacts expanded API key fields, gateway tokens, JWTs, and semicolon bearer headers', () => {
+    const secrets = [
+      'ocllm_supersecretvalue1234',
+      'volc-semicolon-secret',
+      'standalone-bearer-token-999',
+      'AIzaSyFakeKeyForTesting123456',
+      'AKIA1234567890ABCDEF',
+      'ghp_12345678901234567890123456',
+      'github_pat_1234567890123456789012',
+      'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NSJ9.signaturepart123',
+      'raw-api-key-field',
+      'raw-access-key-secret',
+      'raw-refresh-token',
+      'raw-private-key-material',
+      'header-x-api-key-secret'
+    ];
+    const text = [
+      `gateway ${secrets[0]}`,
+      `Authorization: Bearer;${secrets[1]}`,
+      `failed using Bearer ${secrets[2]}`,
+      secrets[3],
+      secrets[4],
+      secrets[5],
+      secrets[6],
+      secrets[7],
+      `x-api-key: ${secrets[12]}`
+    ].join('\n');
+    const redactedText = redactDiagnosticContent(text);
+    for (const secret of [secrets[0], secrets[1], secrets[2], secrets[3], secrets[4], secrets[5], secrets[6], secrets[7], secrets[12]]) {
+      expect(redactedText).not.toContain(secret);
+    }
+    expect(redactDiagnosticContent('Missing bearer authentication header')).toBe('Missing bearer authentication header');
+    const redactedObj = redactValue({
+      apiKey: 'note [REDACTED] raw-tail-secret',
+      'x-api-access-key': 'raw-x-api-access-key',
+      apiSecret: 'raw-api-secret',
+      accessKeySecret: secrets[9],
+      refreshToken: secrets[10],
+      privateKey: secrets[11]
+    }) as Record<string, unknown>;
+    expect(redactedObj).toEqual({
+      apiKey: '[REDACTED]',
+      'x-api-access-key': '[REDACTED]',
+      apiSecret: '[REDACTED]',
+      accessKeySecret: '[REDACTED]',
+      refreshToken: '[REDACTED]',
+      privateKey: '[REDACTED]'
+    });
+  });
 });

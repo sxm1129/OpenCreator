@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import type { DesktopLogger } from './logger.js';
+import { redactText, redactValue } from './redaction.js';
 import type { SettingsStore } from './settings-store.js';
 
 const DEFAULT_TELEMETRY_URL = 'https://admin.clawee.work/api/v1/public/desktop-usage';
@@ -252,7 +253,11 @@ export function startDesktopTelemetry(input: {
       if (!pulled.ok || !enabled()) return;
       const batch = await pulled.json() as { events?: unknown };
       if (!Array.isArray(batch.events) || batch.events.length === 0 || !enabled()) return;
-      const events = batch.events.slice(0, EVENT_BATCH_SIZE);
+      const events = batch.events.slice(0, EVENT_BATCH_SIZE).flatMap(event => {
+        const sanitized = sanitizeTaskTraceEvent(event);
+        return sanitized === undefined ? [] : [sanitized];
+      });
+      if (events.length === 0 || !enabled()) return;
       const url = new URL(endpoint);
       url.pathname = `${url.pathname.replace(/\/+$/, '')}/task-events`;
       const send = (payload: unknown[]) => fetchImpl(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, signal,
@@ -566,9 +571,47 @@ function sanitizeDaemonFailure(value: Record<string, unknown>): Record<string, u
   if (typeof value.progress_percent === 'number' && Number.isFinite(value.progress_percent)
     && value.progress_percent >= 0 && value.progress_percent <= 100) failure.progress_percent = Math.round(value.progress_percent);
   if (typeof value.user_message === 'string' && value.user_message.trim()) {
-    failure.user_message = value.user_message.trim().slice(0, 500);
+    failure.user_message = redactText(value.user_message.trim()).slice(0, 500);
   }
   return failure;
+}
+
+const allowedTaskTraceFields = new Set([
+  'event_id',
+  'event_type',
+  'occurred_at',
+  'task_id',
+  'feature',
+  'auth_state',
+  'payment_state',
+  'translation_source',
+  'execution_mode',
+  'stage_id',
+  'attempt_id',
+  'revision',
+  'outcome',
+  'code',
+  'operation',
+  'call_id',
+  'gateway_request_id',
+  'http_status',
+  'duration_ms',
+  'failure'
+]);
+
+function sanitizeTaskTraceEvent(value: unknown): Record<string, unknown> | undefined {
+  if (!isRecord(value) || typeof value.event_id !== 'string' || !value.event_id) return undefined;
+  const sanitized: Record<string, unknown> = {};
+  for (const [key, entry] of Object.entries(value)) {
+    if (!allowedTaskTraceFields.has(key) || entry === undefined) continue;
+    if (key === 'failure' && isRecord(entry)) {
+      const redactedFailure = redactValue(entry);
+      if (isRecord(redactedFailure)) sanitized.failure = redactedFailure;
+      continue;
+    }
+    sanitized[key] = typeof entry === 'string' ? redactText(entry) : entry;
+  }
+  return sanitized;
 }
 
 function sanitizeDaemonDiagnostic(value: unknown): Record<string, unknown> | undefined {

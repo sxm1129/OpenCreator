@@ -751,4 +751,68 @@ describe('desktop telemetry', () => {
     expect(delivered).toHaveLength(1);
     expect(acknowledged).toBe(1);
   });
+
+  it('strips account_id and redacts secrets from task traces and daemon event failure messages', async () => {
+    const eventId = '821526e6-e9a7-4c91-8ec4-72e869673599';
+    const capturedTaskBodies: Array<{ events: Array<Record<string, unknown>> }> = [];
+    const capturedEventBodies: Array<{ events: Array<{ failure?: { user_message?: string } }> }> = [];
+    const secret = 'sk-supersecretkeyvalue12345';
+    const controller = startDesktopTelemetry({
+      path: '/virtual/telemetry.json',
+      settings: memorySettings(),
+      logger: logger(),
+      appVersion: '3.3.6',
+      isOfficialBuild: false,
+      endpointOverride: 'http://127.0.0.1:8790/api/v1/public/desktop-usage',
+      getDaemonConnection: () => ({ address: 'http://127.0.0.1:31234', token: 'local-token' }),
+      isWindowActive: () => false,
+      eventReportIntervalMs: 10,
+      persistence: memoryPersistence().persistence,
+      fetchImpl: async (url, request) => {
+        const target = String(url);
+        if (target.endsWith('/telemetry/task-events')) {
+          return Response.json({
+            events: [{
+              event_id: eventId,
+              event_type: 'task_started',
+              account_id: 'acct_sensitive_123',
+              translation_source: 'youtube',
+              failure: { user_message: `failed with ${secret} and ocllm_secretvalue` }
+            }]
+          });
+        }
+        if (target.includes('/telemetry/events?')) {
+          return Response.json({
+            events: [{
+              ...daemonEvent(),
+              failure: {
+                stage: 'download',
+                user_message: `auth failed Bearer ${secret}`
+              }
+            }]
+          });
+        }
+        if (target.endsWith('/desktop-usage/task-events')) {
+          capturedTaskBodies.push(JSON.parse(String(request?.body)));
+          return Response.json({ error: 0, data: { acknowledged_event_ids: [eventId] } });
+        }
+        if (target.endsWith('/desktop-usage/events')) {
+          capturedEventBodies.push(JSON.parse(String(request?.body)));
+          return Response.json({});
+        }
+        return Response.json({});
+      }
+    });
+    try {
+      await controller.reportNow();
+      await vi.waitFor(() => expect(capturedTaskBodies.length).toBeGreaterThan(0));
+      expect(capturedTaskBodies[0]!.events[0]).not.toHaveProperty('account_id');
+      expect(JSON.stringify(capturedTaskBodies[0]!.events[0])).not.toContain(secret);
+      expect(JSON.stringify(capturedTaskBodies[0]!.events[0])).not.toContain('ocllm_secretvalue');
+      expect(capturedEventBodies[0]!.events[0]!.failure?.user_message).not.toContain(secret);
+      expect(capturedEventBodies[0]!.events[0]!.failure?.user_message).toContain('[REDACTED]');
+    } finally {
+      controller.dispose();
+    }
+  });
 });

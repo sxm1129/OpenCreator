@@ -8,9 +8,9 @@ export function DesktopWindowControls(props: {
 }) {
   const l = useLocalizedCopy();
   const actions = [
-    { action: 'close', label: '关闭窗口', Icon: X },
-    { action: 'minimize', label: '最小化窗口', Icon: Minus },
-    { action: 'zoom', label: '缩放窗口', Icon: Maximize2 }
+    { action: 'close', label: l('关闭窗口', 'Close window'), Icon: X },
+    { action: 'minimize', label: l('最小化窗口', 'Minimize window'), Icon: Minus },
+    { action: 'zoom', label: l('缩放窗口', 'Zoom window'), Icon: Maximize2 }
   ] as const;
 
   return (

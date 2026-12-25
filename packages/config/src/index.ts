@@ -94,7 +94,7 @@ const defaultUiSettings: OpenCreatorUiSettings = {
 const defaultDesktopConfig: OpenCreatorDesktopConfig = {
   closeBehavior: 'hide',
   notificationsEnabled: true,
-  telemetryEnabled: true
+  telemetryEnabled: false
 };
 
 const defaultRuntimeConfig: OpenCreatorRuntimeConfig = {
@@ -314,7 +314,7 @@ function normalizeDesktopConfig(value: unknown): OpenCreatorDesktopConfig {
   return {
     closeBehavior: (source.closeBehavior ?? source.close_behavior) === 'quit' ? 'quit' : 'hide',
     notificationsEnabled: (source.notificationsEnabled ?? source.notifications_enabled) !== false,
-    telemetryEnabled: (source.telemetryEnabled ?? source.telemetry_enabled) !== false,
+    telemetryEnabled: (source.telemetryEnabled ?? source.telemetry_enabled) === true,
     ...(validUuid(source.telemetryInstallId ?? source.telemetry_install_id) === undefined
       ? {}
       : {

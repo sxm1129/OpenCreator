@@ -188,8 +188,12 @@ export default function SmartDubbingWorkspace(props: {
       l('配音音频加载失败，可以稍后重试或重新生成。', 'Dubbing audio failed to load. Retry later or generate it again.')
     )
       .then(url => {
+        if (!active) {
+          URL.revokeObjectURL(url);
+          return;
+        }
         objectUrl = url;
-        if (active) setAudioUrl(objectUrl);
+        setAudioUrl(url);
       })
       .catch(() => undefined);
     return () => {

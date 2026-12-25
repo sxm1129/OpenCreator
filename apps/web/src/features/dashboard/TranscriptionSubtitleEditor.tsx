@@ -73,8 +73,12 @@ export default function TranscriptionSubtitleEditor(props: {
       'transcription.load-source-preview',
       l('原视频加载失败，仍可直接编辑字幕。', 'The source video failed to load. You can still edit the subtitles.')
     ).then(url => {
+      if (!active) {
+        URL.revokeObjectURL(url);
+        return;
+      }
       objectUrl = url;
-      if (active) setPreviewUrl(url);
+      setPreviewUrl(url);
     }).catch(cause => {
       if (active) setPreviewError(cause instanceof Error ? cause.message : String(cause));
     }).finally(() => {

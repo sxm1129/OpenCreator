@@ -62,7 +62,10 @@ export function HtmlPreview(props: {
     let canceled = false;
     setPreview({ status: 'loading' });
 
-    void buildSafePreviewDocument(props.content, props.path, props.resources)
+    void buildSafePreviewDocument(props.content, props.path, props.resources, {
+      blankNotice: l('HTML 未渲染出可见内容，可能依赖预览中已禁用的外部脚本或资源。', 'HTML did not render visible content. It may rely on external scripts or resources disabled in preview.'),
+      emptyNotice: l('HTML 文件没有可显示的内容。', 'This HTML file has no visible content.')
+    })
       .then(nextDocument => {
         if (!canceled) {
           setPreview({ status: 'ready', document: nextDocument });
@@ -79,7 +82,7 @@ export function HtmlPreview(props: {
     return () => {
       canceled = true;
     };
-  }, [props.content, props.onError, props.onReady, props.path, props.resources]);
+  }, [l, props.content, props.onError, props.onReady, props.path, props.resources]);
 
   if (preview.status === 'loading') {
     return (
@@ -126,7 +129,8 @@ export function HtmlPreview(props: {
 async function buildSafePreviewDocument(
   content: string,
   documentPath: string,
-  resources?: HtmlPreviewResources
+  resources?: HtmlPreviewResources,
+  notices?: { blankNotice: string; emptyNotice: string }
 ): Promise<SafePreviewDocument> {
   const parsed = new DOMParser().parseFromString(content, 'text/html');
   const externalLinks = collectAndDisableLinks(parsed);
@@ -140,7 +144,7 @@ async function buildSafePreviewDocument(
   await rewriteInlineStyles(parsed, documentPath, resources, blobCache, resourceBudget);
   await inlineStylesheets(parsed, documentPath, resources, blobCache, resourceBudget);
   await rewriteMediaSources(parsed, documentPath, resources, blobCache, resourceBudget);
-  installContentSecurityPolicy(parsed);
+  installContentSecurityPolicy(parsed, notices);
 
   return {
     html: `<!doctype html>\n${parsed.documentElement.outerHTML}`,
@@ -372,7 +376,14 @@ async function loadBlobUrl(
   return pending;
 }
 
-function installContentSecurityPolicy(document: Document): void {
+function installContentSecurityPolicy(
+  document: Document,
+  notices?: { blankNotice: string; emptyNotice: string }
+): void {
+  if (notices !== undefined) {
+    document.documentElement.dataset.opencreatorNoticeBlank = notices.blankNotice;
+    document.documentElement.dataset.opencreatorNoticeEmpty = notices.emptyNotice;
+  }
   const runtimeUrl = new URL(`/${PREVIEW_RUNTIME_FILE}`, window.location.href);
   const runtimeSource = `${runtimeUrl.protocol}//${runtimeUrl.host}`;
   document.querySelectorAll('meta[http-equiv]').forEach(meta => meta.remove());
@@ -436,7 +447,7 @@ function normalizePreviewResourceMime(value: string): string | undefined {
 
 async function objectUrlToDataUrl(objectUrl: string, mime: string): Promise<string> {
   const response = await fetch(objectUrl);
-  if (!response.ok) throw new Error('无法读取预览资源');
+  if (!response.ok) throw new Error('Unable to read preview resource');
   const bytes = new Uint8Array(await response.arrayBuffer());
   let binary = '';
   for (let offset = 0; offset < bytes.length; offset += 0x8000) {

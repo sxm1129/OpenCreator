@@ -119,7 +119,14 @@ export function validateManualCodexPath(
   const candidate = resolve(path);
   if (!isAbsolute(candidate) || !existsSync(candidate)) return undefined;
   const info = lstatSync(candidate);
-  if (info.isSymbolicLink() || !info.isFile()) return undefined;
+  if (info.isSymbolicLink()) return undefined;
+  if (platform === 'darwin' && info.isDirectory() && candidate.toLowerCase().endsWith('.app')) {
+    const bundledBinary = join(candidate, 'Contents', 'Resources', 'codex');
+    if (!existsSync(bundledBinary)) return undefined;
+    const bundledInfo = lstatSync(bundledBinary);
+    return !bundledInfo.isSymbolicLink() && bundledInfo.isFile() ? bundledBinary : undefined;
+  }
+  if (!info.isFile()) return undefined;
   const expectedName = platform === 'win32' ? 'codex.exe' : 'codex';
   return candidate.toLowerCase().endsWith(expectedName) ? candidate : undefined;
 }

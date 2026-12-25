@@ -4,6 +4,7 @@ import {
 } from 'react';
 import { createRoot } from 'react-dom/client';
 import { App } from './app/App.js';
+import { AppErrorBoundary } from './app/AppErrorBoundary.js';
 import {
   readDesktopHostBridge,
   signalDesktopWorkspaceReady,
@@ -41,12 +42,17 @@ applyAccentColor(
 );
 installAutoHidingScrollbars();
 installWindowResizeStability();
+window.addEventListener('unhandledrejection', event => {
+  console.error('Unhandled promise rejection', event.reason);
+});
 
 function renderApp() {
   createRoot(document.getElementById('root')!).render(
     <StrictMode>
       <>
-        <App {...(desktopHostBridge === undefined ? {} : { hostBridge: desktopHostBridge })} />
+        <AppErrorBoundary>
+          <App {...(desktopHostBridge === undefined ? {} : { hostBridge: desktopHostBridge })} />
+        </AppErrorBoundary>
         {desktopHostBridge === undefined ? null : <WorkspaceReadySignal />}
       </>
     </StrictMode>

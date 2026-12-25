@@ -29,8 +29,29 @@ describe('SettingsStore', () => {
     expect(store.read()).toMatchObject({
       closeBehavior: 'hide',
       notificationsEnabled: true,
-      telemetryEnabled: true
+      telemetryEnabled: false
     });
+  });
+
+  it('defaults telemetryEnabled to false when desktop config omits it', () => {
+    const persistence: SettingsPersistence = {
+      read: () => ({
+        document: {
+          version: 1,
+          desktop: {
+            closeBehavior: 'hide',
+            notificationsEnabled: true
+          } as unknown as NonNullable<OpenCreatorConfigSnapshot['document']['desktop']>
+        },
+        configured: {
+          ...emptySnapshot().configured,
+          desktop: true
+        }
+      }),
+      update: vi.fn(() => emptySnapshot())
+    };
+    const store = createSettingsStore('/virtual/config.toml', persistence);
+    expect(store.read().telemetryEnabled).toBe(false);
   });
 
   it('writes normalized settings through the injected atomic adapter', () => {
@@ -88,13 +109,13 @@ describe('SettingsStore', () => {
     expect(store.read()).toMatchObject({
       closeBehavior: 'hide',
       notificationsEnabled: true,
-      telemetryEnabled: true
+      telemetryEnabled: false
     });
     const initialized = update.mock.calls[0]![1]({ version: 1 });
     expect(initialized.desktop).toMatchObject({
       closeBehavior: 'hide',
       notificationsEnabled: true,
-      telemetryEnabled: true
+      telemetryEnabled: false
     });
     expect(initialized.runtime).toMatchObject({
       codexMode: 'bundled'

@@ -46,7 +46,7 @@ export function parseVideoSource(value: string): VideoSource {
         embedUrl: `https://www.youtube-nocookie.com/embed/${encodedId}`,
         thumbnailUrl: `https://i.ytimg.com/vi/${encodedId}/hqdefault.jpg`,
         url: url.toString(),
-        label: 'YouTube 视频'
+        label: 'YouTube video'
       };
     }
 
@@ -61,7 +61,7 @@ export function parseVideoSource(value: string): VideoSource {
           kind: 'bilibili',
           embedUrl: `https://player.bilibili.com/player.html?${idParam}&p=${partIndex ?? 1}&high_quality=1&danmaku=0`,
           url: bilibili.url,
-          label: 'Bilibili 视频',
+          label: 'Bilibili video',
           ...(partIndex === undefined ? {} : { partIndex })
         };
       }
@@ -69,10 +69,10 @@ export function parseVideoSource(value: string): VideoSource {
     }
 
     if (/\.(?:mp4|webm|mov|m4v)(?:$|[?#])/i.test(`${url.pathname}${url.search}${url.hash}`)) {
-      return { kind: 'direct', url: url.toString(), label: '视频直链' };
+      return { kind: 'direct', url: url.toString(), label: 'Direct video URL' };
     }
 
-    return { kind: 'link', url: url.toString(), hostname, label: '视频链接' };
+    return { kind: 'link', url: url.toString(), hostname, label: 'Video link' };
   } catch {
     return { kind: 'invalid', label: trimmed };
   }

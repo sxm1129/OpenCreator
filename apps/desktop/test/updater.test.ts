@@ -185,6 +185,76 @@ describe('Desktop updater', () => {
     controller.dispose();
   });
 
+  it('allows checking again after postponing an available update', async () => {
+    const updater = new FakeUpdater();
+    const showMessageBox = vi.fn(async () => ({ response: 1, checkboxChecked: false }));
+    const controller = startUpdater({
+      logger: fakeLogger(),
+      isPackaged: true,
+      updater,
+      showMessageBox
+    });
+
+    await vi.waitFor(() => expect(updater.checkForUpdates).toHaveBeenCalledTimes(1));
+    updater.emit('update-available', { version: '1.2.3' });
+    await vi.waitFor(() => expect(controller.getState()).toBe('idle'));
+    await controller.checkNow();
+    expect(updater.checkForUpdates).toHaveBeenCalledTimes(2);
+    controller.dispose();
+  });
+
+  it('re-prompts installation on checkNow after postponing a downloaded update', async () => {
+    const updater = new FakeUpdater();
+    const showMessageBox = vi.fn()
+      .mockResolvedValueOnce({ response: 1, checkboxChecked: false })
+      .mockResolvedValueOnce({ response: 0, checkboxChecked: false });
+    const controller = startUpdater({
+      logger: fakeLogger(),
+      isPackaged: true,
+      updater,
+      showMessageBox
+    });
+
+    updater.emit('update-downloaded', { version: '1.2.3' });
+    await vi.waitFor(() => expect(showMessageBox).toHaveBeenCalledTimes(1));
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(controller.getState()).toBe('downloaded');
+    await controller.checkNow();
+    await vi.waitFor(() => expect(updater.quitAndInstall).toHaveBeenCalledOnce());
+    controller.dispose();
+  });
+
+  it('does not open duplicate install dialogs when update-downloaded emits during downloadUpdate', async () => {
+    const updater = new FakeUpdater();
+    let releaseDownload!: () => void;
+    let resolveInstallPrompt!: (value: { response: number; checkboxChecked: boolean }) => void;
+    updater.downloadUpdate = vi.fn(() => new Promise<void>(resolve => {
+      releaseDownload = resolve;
+    }));
+    const showMessageBox = vi.fn()
+      .mockResolvedValueOnce({ response: 0, checkboxChecked: false })
+      .mockImplementationOnce(() => new Promise(resolve => {
+        resolveInstallPrompt = resolve;
+      }));
+    const controller = startUpdater({
+      logger: fakeLogger(),
+      isPackaged: true,
+      updater,
+      showMessageBox
+    });
+
+    updater.emit('update-available', { version: '1.2.3' });
+    await vi.waitFor(() => expect(updater.downloadUpdate).toHaveBeenCalledTimes(1));
+    updater.emit('update-downloaded', { version: '1.2.3' });
+    await vi.waitFor(() => expect(showMessageBox).toHaveBeenCalledTimes(2));
+    releaseDownload();
+    await new Promise(resolve => setTimeout(resolve, 0));
+    await controller.checkNow();
+    expect(showMessageBox).toHaveBeenCalledTimes(2);
+    resolveInstallPrompt({ response: 1, checkboxChecked: false });
+    controller.dispose();
+  });
+
   it('does not restart the runtime when checking for updates fails', async () => {
     const recover = vi.fn(async () => undefined);
     const updater = new FakeUpdater();

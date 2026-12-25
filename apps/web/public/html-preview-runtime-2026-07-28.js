@@ -187,8 +187,10 @@
     notice.setAttribute(runtimeAttribute, 'notice');
     notice.setAttribute('role', 'status');
     notice.textContent = hasSourceContent
-      ? 'HTML 未渲染出可见内容，可能依赖预览中已禁用的外部脚本或资源。'
-      : 'HTML 文件没有可显示的内容。';
+      ? (document.documentElement.dataset.opencreatorNoticeBlank
+        || 'HTML did not render visible content. It may rely on external scripts or resources disabled in preview.')
+      : (document.documentElement.dataset.opencreatorNoticeEmpty
+        || 'This HTML file has no visible content.');
     notice.style.cssText = [
       'box-sizing:border-box',
       'max-width:560px',

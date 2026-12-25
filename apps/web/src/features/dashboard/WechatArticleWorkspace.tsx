@@ -370,12 +370,19 @@ export default function WechatArticleWorkspace(props: {
         'wechat-article.load-image-preview',
         l('文章配图加载失败，请稍后重试。', 'Article images failed to load. Try again later.')
       );
+      if (!active) {
+        URL.revokeObjectURL(url);
+        return [artifact.id, ''] as const;
+      }
       objectUrls.push(url);
       return [artifact.id, url] as const;
     })).then(entries => {
-      if (active) setArticleImageUrls(Object.fromEntries(entries));
+      if (active) setArticleImageUrls(Object.fromEntries(entries.filter(([, url]) => url)));
     }).catch(() => {
-      if (active) setArticleImageUrls({});
+      const wasActive = active;
+      active = false;
+      objectUrls.splice(0).forEach(url => URL.revokeObjectURL(url));
+      if (wasActive) setArticleImageUrls({});
     });
     return () => {
       active = false;
@@ -497,7 +504,11 @@ export default function WechatArticleWorkspace(props: {
       articleImagePlacementCustomized
       && generatedArticleImageArtifacts.every(artifact => articleMarkdown.includes(`](${articleImageMarkdownHref(artifact)})`))
     ) return;
-    const nextMarkdown = insertGeneratedArticleImages(articleMarkdown, generatedArticleImageArtifacts);
+    const nextMarkdown = insertGeneratedArticleImages(
+      articleMarkdown,
+      generatedArticleImageArtifacts,
+      index => l(`文章配图 ${index + 1}`, `Article image ${index + 1}`)
+    );
     if (nextMarkdown === articleMarkdown) return;
     setArticleMarkdown(nextMarkdown);
     session?.updateDraft({ articleMarkdown: nextMarkdown });
@@ -1919,7 +1930,11 @@ function isOpaqueImageFileName(value: string): boolean {
     || /^[0-9a-f]{24,}$/iu.test(value);
 }
 
-function insertGeneratedArticleImages(markdown: string, artifacts: CreatorArtifact[]): string {
+function insertGeneratedArticleImages(
+  markdown: string,
+  artifacts: CreatorArtifact[],
+  fallbackCaption: (index: number) => string = index => `Article image ${index + 1}`
+): string {
   const cleanMarkdown = stripGeneratedArticleImages(markdown);
   const lines = cleanMarkdown.split('\n');
   const headings = lines.flatMap((line, lineIndex) => {
@@ -1941,7 +1956,7 @@ function insertGeneratedArticleImages(markdown: string, artifacts: CreatorArtifa
       : Math.min(fallbackHeadings.length - 1, Math.floor(index * fallbackHeadings.length / Math.max(1, artifacts.length)));
     const lineIndex = matchedHeading?.lineIndex ?? fallbackHeadings[fallbackIndex]?.lineIndex ?? lines.length - 1;
     const fileName = readString(artifact.metadata.fileName) || `article-image-${String(index + 1).padStart(2, '0')}.png`;
-    const caption = sanitizeMarkdownImageAlt(readString(artifact.metadata.caption) || `文章配图 ${index + 1}`);
+    const caption = sanitizeMarkdownImageAlt(readString(artifact.metadata.caption) || fallbackCaption(index));
     const references = placements.get(lineIndex) ?? [];
     references.push(`![${caption}](./${fileName})`);
     placements.set(lineIndex, references);

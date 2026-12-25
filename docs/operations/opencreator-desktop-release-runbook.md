@@ -2,7 +2,7 @@
 
 ## 1. 适用范围
 
-本文用于发布 OpenCreator Desktop 的 macOS x64、macOS arm64 和 Windows x64 安装包，以及 KrillinAI Server 和 CLI 的 macOS、Windows、Linux 独立程序包。Desktop 安装包包含固定版本的 Codex CLI、KrillinAI CLI、ffmpeg、ffprobe，以及打包时解析的最新 yt-dlp nightly；Whisper CLI 与模型不进入安装包，由 KrillinAI 在功能实际需要时下载到用户数据目录。
+本文用于发布 OpenCreator Desktop 的 macOS x64、macOS arm64 和 Windows x64 安装包，以及 KrillinAI Server 和 CLI 的 macOS、Windows、Linux 独立程序包。Desktop 安装包包含固定版本的 Codex CLI、KrillinAI CLI、ffmpeg、ffprobe 和固定版本的 `yt-dlp`（默认固定 `2026.12.18.232715` 及其 SHA-256；仅显式设置 `OPENCREATOR_YTDLP_ALLOW_FLOATING=1` 时拉取浮动 nightly）；Whisper CLI 与模型不进入安装包，由 KrillinAI 在功能实际需要时下载到用户数据目录。
 
 发布入口：
 
@@ -26,31 +26,31 @@ pnpm desktop:package
 
 `OPENCREATOR_DESKTOP_OFFLINE=1` 要求 pnpm、Electron headers、原生模块、Codex Runtime 和 Creator Runtime 构建缓存已经完整。缓存缺失时必须明确失败，不能静默切换为在线下载。
 
-在线打包即使命中 Creator Runtime 缓存，也会查询官方 yt-dlp nightly 最新发布。下载按解析出的具体版本地址进行，使用 GitHub 发布附件的 SHA-256（缺失时读取同一版本的 `SHA2-256SUMS`）校验；相同版本且哈希匹配时复用文件。查询、下载或校验失败会终止打包，不回退旧版本。实际版本、下载地址和哈希写入缓存 `versions.json`，版本继续写入包内 Runtime manifest。显式离线模式只使用带有效发布信息且哈希匹配的缓存，不保证缓存版本最新；设置 `OPENCREATOR_YT_DLP_PATH` 时使用显式指定的独立程序。
+默认构建使用仓库内固定版本及 SHA-256 的 `yt-dlp`（不再默认拉取浮动 nightly）。仅当显式设置 `OPENCREATOR_YTDLP_ALLOW_FLOATING=1` 时，在线打包才会查询官方 yt-dlp nightly 最新发布并校验附件 SHA-256（缺失时读取同一版本的 `SHA2-256SUMS`）；查询、下载或校验失败会终止打包，不回退旧版本。实际版本、下载地址和哈希写入缓存 `versions.json`，版本继续写入包内 Runtime manifest。显式离线模式只使用带有效发布信息且哈希匹配的缓存；设置 `OPENCREATOR_YT_DLP_PATH` 时使用显式指定的独立程序。
 
 ## 2. 发布前条件
 
 1. Node.js 22。
 2. pnpm 9.15.0。
-3. macOS 打包机使用完整 Xcode 26 或更新版本，以编译明暗外观一致的应用图标；签名与公证环境还需提供 `codesign`、`notarytool` 和 `stapler`。
+3. macOS 打包机使用 Command Line Tools（打包不使用完整 Xcode），提供 `codesign`、`notarytool` 和 `stapler`。
 4. Windows 构建机允许执行 PowerShell 和 NSIS 打包工具。
-5. 发布流程只负责安装包生成、签名、公证、资源一致性校验和附件发布；功能测试属于独立的开发 CI，不作为发布的前置条件。
+5. 发布流程要求同一提交最近一次已完成的 `ci.yml` 运行结果为 `success`（`verify` 与 `publish` 均执行实时校验，拒绝历史绿灯绕过最新失败运行）；打包阶段保留签名、公证、资源一致性与包校验。
 6. 打包脚本会删除目标架构旧目录，并要求构建后只找到一个 fresh package root。
-7. Codex Runtime 三个平台清单中的 npm tarball integrity 和逐文件 SHA-256 已固定。
-8. Creator Runtime 的 KrillinAI、ffmpeg、ffprobe 下载地址和 SHA-256 已固定；yt-dlp 在在线打包前解析最新 nightly，并固定本次下载地址和 SHA-256。
-9. OSV Scanner 2.3.8 扫描发布源码无未解释漏洞。
-10. `.github/workflows/desktop-release.yml` 通过 actionlint。
+7. Codex Runtime 三个平台清单中的 npm tarball integrity 和逐文件 SHA-256 已固定；macOS 打包会将 `codex-runtime` 纳入 Developer ID 签名与 `verify-package.mjs` 校验，并通过 `manifest.codexSigning` 保留原始未签名哈希。
+8. Creator Runtime 的 KrillinAI、ffmpeg、ffprobe 和默认 `yt-dlp` 下载地址与 SHA-256 已固定；Stickman Chromium `149.0.7790.0` 下载与缓存同样执行全目录树 SHA-256 校验。
+9. CI 执行 fail-closed 的 `pnpm audit --audit-level high`（已移除 `--ignore-registry-errors`）；仓库 CI 当前未集成 `osv-scanner-action`。
+10. `.github/workflows/desktop-release.yml` 变更后建议在具备环境的机器上通过 actionlint 校验。
 
-Desktop 使用 `resources/icon.png` 作为各平台统一的应用图标源。macOS 打包时从同一张 PNG 生成白底黑色图形的明暗两种相同外观，编译到 `Assets.car` 并通过 `CFBundleIconName` 引用；Electron Builder 生成的 `icon.icns` 保留为旧版 macOS 的回退资源。包校验会检查 PNG、两种外观的一致性和 App 的图标引用。
+Desktop 使用 `resources/icon.png` 作为各平台统一的应用图标源。macOS 打包时通过 `iconutil` 与 `sharp` 生成并校验 `icon.icns`，并通过 `CFBundleIconFile` 引用（当前不使用 `Assets.car` / `CFBundleIconName`）。包校验会检查 PNG 与 App 的图标引用。
 
 ## 3. 版本与标签
 
 1. 更新 `apps/desktop/package.json` 的版本。
 2. 确认 GitHub Release 发布权限、签名凭据和目标版本更新元数据流程可用。
-3. 先推送版本提交到 `master`，再手动运行 `.github/workflows/desktop-release.yml`，选择 `target=all`。发布流程不运行测试，也不等待普通 CI；开发 CI 继续独立运行。
-4. 默认使用 `macos-15-intel`、`macos-15` 和 `windows-latest` 构建三个原生目标平台。macOS 使用 Developer ID 签名和 Apple 公证。打包完成即上传附件，保留 Web 资源哈希和包完整性校验，不执行 packaged App E2E。
+3. 先推送版本提交到 `master` 并等待 `ci.yml` 通过，再手动运行 `.github/workflows/desktop-release.yml`，选择 `target=all`（`verify` 会校验同一提交最近一次已完成的 `ci.yml` 为 `success`）。
+4. 默认使用 `macos-15-intel`、`macos-15` 和 `windows-latest` 构建三个原生目标平台。macOS 使用 Developer ID 签名和 Apple 公证；Windows 默认要求 `WIN_CSC_LINK` / `WIN_CSC_KEY_PASSWORD` 执行 Authenticode 签名（仅内部测试可显式设置 `allow_unsigned_windows=true`，此时产出独立的 `-unsigned` 产物与独立候选名，避免遮蔽正式候选）。
 5. 可选的 `reuse_run_id` 允许复用先前 master 发布运行中成功平台的完整附件，避免重复打包。来源必须是已结束的同仓库发布运行，commit 必须是当前 master 的祖先，应用构建输入必须一致；对应平台 job 成功且 Desktop 与 KrillinAI 附件均存在、未过期才可复用。仅 E2E 测试代码和发布基础设施变化不改变应用构建输入。缺失平台正常补打，Linux 附件同样可以复用。
-6. 新生成与复用的附件汇集到当前 run，确认三平台 Desktop、三平台 KrillinAI 和 Linux 共七组附件齐全后生成候选身份凭据。身份凭据记录源码指纹、commit、仓库、run、复用来源，以及 `packaging-only` 验证范围。
+6. 新生成与复用的附件汇集到当前 run，确认三平台 Desktop、三平台 KrillinAI 和 Linux 共七组附件齐全后生成候选身份凭据。身份凭据记录源码指纹、commit、仓库、run、复用来源、`ciVerifiedCommit`、`windowsSigned` 以及 `ci-and-packaging` 验证范围。
 7. 完整候选成功后创建并推送新的 annotated `v<version>` tag，版本必须匹配 `apps/desktop/package.json`，注释使用已提交的英文版本说明。tag 工作流只提升候选附件，不重复打包或测试；它校验候选来源、祖先关系、源码指纹、附件白名单及校验和后发布 GitHub Release。
 
 发布阶段会按最终候选文件重新计算更新元数据和总校验清单。DMG 写入公证票据后大小和 SHA-512 会改变，不能沿用 Electron Builder 在公证前写入的 DMG 字段；ZIP/EXE 的更新校验必须与原候选完全一致。候选安装包、ZIP、blockmap、Runtime 和组件归档保持原始字节。
@@ -117,10 +117,10 @@ CI secrets：
 
 | Secret | 用途 |
 |---|---|
-| `WINDOWS_CERTIFICATE` | Windows 代码签名证书 |
-| `WINDOWS_CERTIFICATE_PASSWORD` | 证书密码 |
+| `WIN_CSC_LINK` | Windows 代码签名证书（`.pfx` base64 或文件形式） |
+| `WIN_CSC_KEY_PASSWORD` | 证书密码 |
 
-发布脚本会将其映射为 Electron Builder 使用的 `CSC_LINK` 和 `CSC_KEY_PASSWORD`。未配置证书时仍生成 unsigned NSIS 安装包。
+发布脚本会将其映射为 Electron Builder 使用的 `CSC_LINK` 和 `CSC_KEY_PASSWORD`。默认正式构建缺少上述 Secret 时直接 fail-closed；仅显式设置 `allow_unsigned_windows=true`（`OPENCREATOR_ALLOW_UNSIGNED_WINDOWS=1` 且为 `dist` 模式）时才清除签名变量并生成内部测试用 unsigned NSIS 安装包。
 
 ## 6. 自动更新
 
@@ -148,7 +148,7 @@ GitHub Release 发布 24 个附件，另外 2 个源码归档由 GitHub 自动�
 
 打包脚本按本次构建清单检查文件哈希，仅将白名单附件整理到 `apps/desktop/release/publish/<platform>-<arch>/`，该目录还包含本平台校验清单。发布任务合并平台附件后重新生成总校验清单；任何缺失或额外附件都会阻止发布。
 
-Desktop 构建清单、builder 调试配置和 E2E 报告仅保留在 `desktop-build-diagnostics-*` CI Artifact，保存 14 天。KrillinAI Server 和 CLI 分别封装为独立发布包，不合并为工具集；Windows 未签名说明放在 Release 正文，不再生成独立 TXT 附件。
+Desktop 构建清单、builder 调试配置和 E2E 报告仅保留在 `desktop-build-diagnostics-*` CI Artifact，保存 14 天。KrillinAI Server 和 CLI 分别封装为独立发布包，不合并为工具集；Windows 签名说明放在 Release 正文，不再生成独立 TXT 附件。
 
 客户端行为：
 
@@ -182,8 +182,8 @@ OPENCREATOR_RUN_REAL_CODEX_SMOKE=1 pnpm --filter @opencreator/desktop e2e:real-c
 4. 不包含 `.runtime`、源码映射、测试和旧打包目录。
 5. `better_sqlite3.node` 存在。
 6. RunAsNode、NODE_OPTIONS 和 Node CLI Inspector 已关闭。
-7. Cookie 加密、ASAR 完整性和 OnlyLoadAppFromAsar 已启用。
-8. macOS 代码签名结构和 `ElectronAsarIntegrity` 元数据有效。
+7. ASAR 完整性和 OnlyLoadAppFromAsar 已启用；当前 `enableCookieEncryption` 为 `false`（`verify-package.mjs` 按当前配置校验 Fuses）。
+8. macOS 代码签名结构、`codex-runtime` 签名和 `ElectronAsarIntegrity` 元数据有效。
 9. Codex Runtime 与 Creator Runtime 的平台、架构、文件列表和 SHA-256 与固定清单一致。
 10. Creator Runtime 不包含 Whisper 可执行文件或模型。
 
@@ -199,29 +199,23 @@ apps/desktop/release/opencreator-desktop-build-manifest.json
 
 ### 7.1 依赖安全扫描
 
-CI 使用：
+CI 当前在 `unit` job 中执行 fail-closed 的：
 
-```text
-google/osv-scanner-action/.github/workflows/osv-scanner-reusable.yml@v2.3.8
+```bash
+pnpm audit --audit-level high
 ```
 
-本地扫描应在干净 checkout 中执行：
+仓库 `.github/workflows/*.yml` 当前未集成 `google/osv-scanner-action`。如本地安装了 `osv-scanner`，可额外在干净 checkout 中执行：
 
 ```bash
 osv-scanner scan source --recursive .
 ```
 
-如果当前工作目录包含被 Git 忽略的参考仓库或样例项目，应先基于以下文件集生成临时发布源码快照，再扫描快照：
-
-```bash
-git ls-files --cached --others --exclude-standard
-```
-
-不得把本机忽略目录中的结果误记为 OpenCreator 发布依赖，也不得因扫描器下载、网络或 OSV 服务失败而记为 `PASS`。
+不得因网络、registry 或扫描器失败而将未执行的审计记为 `PASS`。
 
 ### 7.2 Runtime 代理验收
 
-Electron Main 使用 Node 24 标准 `fetch` 转发到固定 `127.0.0.1:<port>`，并设置 `redirect: 'manual'`。选择标准 `fetch` 是因为 Electron `net.fetch` 在 `protocol.handle` 内出现过无法稳定收敛的挂起；Token 仍只在 Main 完成最终同源校验后注入。
+Electron Main 当前通过 `apps/desktop/src/main/desktop-network.ts` 使用 `electron.net.fetch` 转发到固定 `127.0.0.1:<port>`，并设置 `redirect: 'manual'`；Token 仍只在 Main 完成最终同源校验后注入。
 
 ## 8. 发布后检查
 

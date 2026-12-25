@@ -123,6 +123,20 @@ describe('Desktop Codex resolver', () => {
     expect(validateManualCodexPath(tempDir)).toBeUndefined();
   });
 
+  it('resolves macOS .app bundles to Contents/Resources/codex when present', () => {
+    tempDir = mkdtempSync(join(tmpdir(), 'opencreator-codex-app-'));
+    const validApp = join(tempDir, 'Codex.app');
+    const bundledBinary = join(validApp, 'Contents', 'Resources', 'codex');
+    mkdirSync(dirname(bundledBinary), { recursive: true });
+    writeFileSync(bundledBinary, 'codex');
+    const emptyApp = join(tempDir, 'Empty.app');
+    mkdirSync(emptyApp, { recursive: true });
+
+    expect(validateManualCodexPath(validApp, { platform: 'darwin' })).toBe(bundledBinary);
+    expect(validateManualCodexPath(emptyApp, { platform: 'darwin' })).toBeUndefined();
+    expect(validateManualCodexPath(validApp, { platform: 'win32' })).toBeUndefined();
+  });
+
   it('returns structured diagnostics for manifest version mismatch', async () => {
     const fixture = createBundledFixture();
     const manifest = JSON.parse(readFileSync(fixture.manifestPath, 'utf8'));
