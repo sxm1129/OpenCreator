@@ -55,7 +55,8 @@ func CheckTranscriptionDependency() error {
 		return configurePackagedTranscriptionDependency()
 	}
 	var err error
-	if config.Conf.Transcribe.Provider == "fasterwhisper" {
+	provider := config.Snapshot().Transcribe.Provider
+	if provider == "fasterwhisper" {
 		err = checkFasterWhisper()
 		if err != nil {
 			log.GetLogger().Error("fasterwhisper环境准备失败", zap.Error(err))
@@ -67,7 +68,7 @@ func CheckTranscriptionDependency() error {
 			return err
 		}
 	}
-	if config.Conf.Transcribe.Provider == "whisperkit" {
+	if provider == "whisperkit" {
 		if err = checkWhisperKit(); err != nil {
 			log.GetLogger().Error("whisperkit环境准备失败", zap.Error(err))
 			return err
@@ -78,7 +79,7 @@ func CheckTranscriptionDependency() error {
 			return err
 		}
 	}
-	if config.Conf.Transcribe.Provider == "whisperx" {
+	if provider == "whisperx" {
 		err = checkWhisperX()
 		if err != nil {
 			log.GetLogger().Error("whisperx环境准备失败", zap.Error(err))
@@ -90,7 +91,7 @@ func CheckTranscriptionDependency() error {
 			return err
 		}
 	}
-	if config.Conf.Transcribe.Provider == "whispercpp" {
+	if provider == "whispercpp" {
 		if err = checkWhispercpp(); err != nil {
 			log.GetLogger().Error("whispercpp环境准备失败", zap.Error(err))
 			return err
@@ -105,7 +106,7 @@ func CheckTranscriptionDependency() error {
 }
 
 func CheckTTSDependency() error {
-	if config.Conf.Tts.Provider == "edge-tts" {
+	if config.Snapshot().Tts.Provider == "edge-tts" {
 		if err := checkEdgeTts(); err != nil {
 			log.GetLogger().Error("edge-tts环境准备失败", zap.Error(err))
 			return err
@@ -144,7 +145,8 @@ func configurePackagedCoreDependencies() error {
 
 func configurePackagedTranscriptionDependency() error {
 	var err error
-	switch config.Conf.Transcribe.Provider {
+	snap := config.Snapshot()
+	switch snap.Transcribe.Provider {
 	case "fasterwhisper":
 		name := "faster-whisper"
 		if runtime.GOOS == "windows" {
@@ -153,7 +155,7 @@ func configurePackagedTranscriptionDependency() error {
 		if storage.FasterwhisperPath, err = resourcepath.RequireFile("bin", name); err != nil {
 			return err
 		}
-		if _, err = resourcepath.RequireDir("models", "fasterwhisper", fmt.Sprintf("faster-whisper-%s", config.Conf.Transcribe.Fasterwhisper.Model)); err != nil {
+		if _, err = resourcepath.RequireDir("models", "fasterwhisper", fmt.Sprintf("faster-whisper-%s", snap.Transcribe.Fasterwhisper.Model)); err != nil {
 			return err
 		}
 	case "whispercpp":
@@ -164,7 +166,7 @@ func configurePackagedTranscriptionDependency() error {
 		if storage.WhispercppPath, err = resourcepath.RequireFile("bin", "whispercpp", name); err != nil {
 			return err
 		}
-		if _, err = resourcepath.RequireFile("models", "whispercpp", fmt.Sprintf("ggml-%s.bin", config.Conf.Transcribe.Whispercpp.Model)); err != nil {
+		if _, err = resourcepath.RequireFile("models", "whispercpp", fmt.Sprintf("ggml-%s.bin", snap.Transcribe.Whispercpp.Model)); err != nil {
 			return err
 		}
 	case "whisperkit":
@@ -174,7 +176,7 @@ func configurePackagedTranscriptionDependency() error {
 		if _, err = resourcepath.RequireDir(
 			"models",
 			"whisperkit",
-			fmt.Sprintf("openai_whisper-%s", config.Conf.Transcribe.Whisperkit.Model),
+			fmt.Sprintf("openai_whisper-%s", snap.Transcribe.Whisperkit.Model),
 		); err != nil {
 			return err
 		}
@@ -232,7 +234,7 @@ func checkAndDownloadFfmpeg() error {
 
 	// 下载
 	ffmpegDownloadPath := "./bin/ffmpeg.zip"
-	err = util.DownloadFile(ffmpegURL, ffmpegDownloadPath, config.Conf.App.Proxy)
+	err = util.DownloadFile(ffmpegURL, ffmpegDownloadPath, config.Snapshot().App.Proxy)
 	if err != nil {
 		log.GetLogger().Error("下载ffmpeg失败", zap.Error(err))
 		return err
@@ -301,7 +303,7 @@ func checkAndDownloadFfprobe() error {
 
 	// 下载
 	ffprobeDownloadPath := "./bin/ffprobe.zip"
-	err = util.DownloadFile(ffprobeURL, ffprobeDownloadPath, config.Conf.App.Proxy)
+	err = util.DownloadFile(ffprobeURL, ffprobeDownloadPath, config.Snapshot().App.Proxy)
 	if err != nil {
 		log.GetLogger().Error("下载ffprobe失败", zap.Error(err))
 		return err
@@ -355,7 +357,7 @@ func defaultYtDlpDependencyEnv() ytdlpDependencyEnv {
 	return ytdlpDependencyEnv{
 		goos:          runtime.GOOS,
 		goarch:        runtime.GOARCH,
-		proxy:         config.Conf.App.Proxy,
+		proxy:         config.Snapshot().App.Proxy,
 		lastCheckPath: filepath.Join("bin", ".yt-dlp-last-check"),
 		now:           time.Now,
 		lookPath:      exec.LookPath,
@@ -536,7 +538,7 @@ func checkFasterWhisper() error {
 		} else {
 			downloadUrl = "https://modelscope.cn/models/Maranello/KrillinAI_dependency_cn/resolve/master/Faster-Whisper-XXL_r192.3.1_linux.zip"
 		}
-		err = util.DownloadFile(downloadUrl, "./bin/faster-whisper.zip", config.Conf.App.Proxy)
+		err = util.DownloadFile(downloadUrl, "./bin/faster-whisper.zip", config.Snapshot().App.Proxy)
 		if err != nil {
 			log.GetLogger().Error("下载faster-whisper失败", zap.Error(err))
 			return err
@@ -675,7 +677,7 @@ func checkWhispercpp() error {
 			downloadUrl = "https://modelscope.cn/models/Maranello/KrillinAI_dependency_cn/resolve/master/whispercpp-windows-cuda.zip"
 		}
 		zipFilePath := filepath.Join("bin", "whispercpp-windows-cuda.zip")
-		err = util.DownloadFile(downloadUrl, zipFilePath, config.Conf.App.Proxy)
+		err = util.DownloadFile(downloadUrl, zipFilePath, config.Snapshot().App.Proxy)
 		if err != nil {
 			log.GetLogger().Error("下载whispercpp失败", zap.Error(err))
 			return err
@@ -712,15 +714,16 @@ func checkModel(whisperType string) error {
 	// 模型文件
 	var model string
 	var modelPath string // cli中使用的model path
+	snap := config.Snapshot()
 	switch whisperType {
 	case "fasterwhisper":
-		model = config.Conf.Transcribe.Fasterwhisper.Model
+		model = snap.Transcribe.Fasterwhisper.Model
 		modelPath = fmt.Sprintf("./models/faster-whisper-%s/model.bin", model)
 		if _, err = os.Stat(modelPath); os.IsNotExist(err) {
 			// 下载
 			log.GetLogger().Info(fmt.Sprintf("没有找到模型文件%s,即将开始自动下载", modelPath))
 			downloadUrl := fmt.Sprintf("https://modelscope.cn/models/Maranello/KrillinAI_dependency_cn/resolve/master/faster-whisper-%s.zip", model)
-			err = util.DownloadFile(downloadUrl, fmt.Sprintf("./models/faster-whisper-%s.zip", model), config.Conf.App.Proxy)
+			err = util.DownloadFile(downloadUrl, fmt.Sprintf("./models/faster-whisper-%s.zip", model), snap.App.Proxy)
 			if err != nil {
 				log.GetLogger().Error("下载fasterwhisper模型失败", zap.Error(err))
 				return err
@@ -752,12 +755,12 @@ func checkModel(whisperType string) error {
 	//		log.GetLogger().Info("WhisperX模型下载完成", zap.String("路径", modelDir))
 	//	}
 	case "whispercpp":
-		model = config.Conf.Transcribe.Whispercpp.Model
+		model = snap.Transcribe.Whispercpp.Model
 		modelPath = fmt.Sprintf("./models/whispercpp/ggml-%s.bin", model)
 		if _, err = os.Stat(modelPath); os.IsNotExist(err) {
 			log.GetLogger().Info(fmt.Sprintf("没有找到whisper.cpp模型%s,即将开始自动下载", modelPath))
 			downloadUrl := fmt.Sprintf("https://gitcode.com/hf_mirrors/ai-gitcode/whisper.cpp/blob/main/ggml-%s.bin", model)
-			err = util.DownloadFile(downloadUrl, fmt.Sprintf("./models/whispercpp/ggml-%s.bin", model), config.Conf.App.Proxy)
+			err = util.DownloadFile(downloadUrl, fmt.Sprintf("./models/whispercpp/ggml-%s.bin", model), snap.App.Proxy)
 			if err != nil {
 				log.GetLogger().Info("下载whisper.cpp模型失败", zap.Error(err))
 				return err
@@ -765,13 +768,13 @@ func checkModel(whisperType string) error {
 			log.GetLogger().Info("whisper.cpp模型下载完成", zap.String("路径", modelPath))
 		}
 	case "whisperkit":
-		model = config.Conf.Transcribe.Whisperkit.Model
+		model = snap.Transcribe.Whisperkit.Model
 		modelPath = fmt.Sprintf("./models/whisperkit/openai_whisper-%s", model)
 		files, _ := os.ReadDir(modelPath)
 		if len(files) == 0 {
 			log.GetLogger().Info("没有找到whisperkit模型，即将开始自动下载")
 			downloadUrl := "https://modelscope.cn/models/Maranello/KrillinAI_dependency_cn/resolve/master/whisperkit-large-v2.zip"
-			err = util.DownloadFile(downloadUrl, "./models/whisperkit/openai_whisper-large-v2.zip", config.Conf.App.Proxy)
+			err = util.DownloadFile(downloadUrl, "./models/whisperkit/openai_whisper-large-v2.zip", snap.App.Proxy)
 			if err != nil {
 				log.GetLogger().Info("下载whisperkit模型失败", zap.Error(err))
 				return err
@@ -840,7 +843,7 @@ func checkEdgeTts() error {
 		log.GetLogger().Error("不支持你当前的操作系统", zap.String("当前系统", runtime.GOOS))
 		return fmt.Errorf("unsupported OS: %s", runtime.GOOS)
 	}
-	err = util.DownloadFile(downloadUrl, EdgeTtsBinFilePath, config.Conf.App.Proxy)
+	err = util.DownloadFile(downloadUrl, EdgeTtsBinFilePath, config.Snapshot().App.Proxy)
 	if err != nil {
 		log.GetLogger().Error("下载edge-tts失败", zap.Error(err))
 		return err

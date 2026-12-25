@@ -2,7 +2,6 @@ package config
 
 import (
 	"errors"
-	"fmt"
 	"krillin-ai/log"
 	"net"
 	"net/url"
@@ -10,12 +9,16 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 
 	"github.com/BurntSushi/toml"
 	"go.uber.org/zap"
 )
 
-var ConfigBackup Config // 用于在开始任务之前，检测配置是否更新，更新后要重启服务端
+var (
+	confMu       sync.RWMutex
+	ConfigBackup Config // 用于在开始任务之前，检测配置是否更新，更新后要重启服务端
+)
 
 type App struct {
 	SegmentDuration       int      `toml:"segment_duration"`
@@ -33,8 +36,9 @@ type App struct {
 }
 
 type Server struct {
-	Host string `toml:"host"`
-	Port int    `toml:"port"`
+	Host      string `toml:"host"`
+	Port      int    `toml:"port"`
+	AuthToken string `toml:"auth_token,omitempty"`
 }
 
 type OpenaiCompatibleConfig struct {
@@ -238,52 +242,63 @@ var Conf = Config{
 	},
 }
 
-// ValidateTranscriptionConfig checks the selected transcription provider only
-// when a workflow is about to use speech recognition.
-func ValidateTranscriptionConfig() error {
-	// 检查转写服务提供商配置
-	switch Conf.Transcribe.Provider {
+func parseProxyURL(raw string) (*url.URL, error) {
+	parsed, err := url.Parse(raw)
+	if err != nil {
+		// Never return raw url.Parse errors, which may include proxy credentials.
+		return nil, errors.New("invalid proxy URL")
+	}
+	return parsed, nil
+}
+
+func validateTranscriptionConfig(cfg Config) error {
+	switch cfg.Transcribe.Provider {
 	case "openai":
-		if Conf.Transcribe.Openai.ApiKey == "" {
-			return errors.New("使用OpenAI转录服务需要配置 OpenAI API Key")
+		if cfg.Transcribe.Openai.ApiKey == "" {
+			return errors.New("OpenAI transcription requires an API key")
 		}
 	case "fasterwhisper":
-		if Conf.Transcribe.Fasterwhisper.Model != "tiny" && Conf.Transcribe.Fasterwhisper.Model != "medium" && Conf.Transcribe.Fasterwhisper.Model != "large-v2" {
-			return errors.New("检测到开启了fasterwhisper，但模型选型配置不正确，请检查配置")
+		if cfg.Transcribe.Fasterwhisper.Model != "tiny" && cfg.Transcribe.Fasterwhisper.Model != "medium" && cfg.Transcribe.Fasterwhisper.Model != "large-v2" {
+			return errors.New("invalid fasterwhisper model selection")
 		}
 	case "whisperkit":
 		if runtime.GOOS != "darwin" {
-			log.GetLogger().Error("whisperkit只支持macos", zap.String("当前系统", runtime.GOOS))
-			return fmt.Errorf("whisperkit只支持macos")
+			log.GetLogger().Error("whisperkit only supports macOS", zap.String("os", runtime.GOOS))
+			return errors.New("whisperkit only supports macOS")
 		}
-		if Conf.Transcribe.Whisperkit.Model != "large-v2" {
-			return errors.New("检测到开启了whisperkit，但模型选型配置不正确，请检查配置")
+		if cfg.Transcribe.Whisperkit.Model != "large-v2" {
+			return errors.New("invalid whisperkit model selection")
 		}
 	case "whispercpp":
-		if runtime.GOOS != "windows" { // 当前先仅支持Windows，模型由受控 capability catalog 提供
+		if runtime.GOOS != "windows" {
 			log.GetLogger().Error("whispercpp only support windows", zap.String("current os", runtime.GOOS))
-			return fmt.Errorf("whispercpp only support windows")
+			return errors.New("whispercpp only support windows")
 		}
-		if Conf.Transcribe.Whispercpp.Model != "tiny" && Conf.Transcribe.Whispercpp.Model != "medium" && Conf.Transcribe.Whispercpp.Model != "large-v2" && Conf.Transcribe.Whispercpp.Model != "large-v3-turbo" {
-			return errors.New("检测到开启了whisper.cpp，但模型选型配置不正确，请检查配置")
+		if cfg.Transcribe.Whispercpp.Model != "tiny" && cfg.Transcribe.Whispercpp.Model != "medium" && cfg.Transcribe.Whispercpp.Model != "large-v2" && cfg.Transcribe.Whispercpp.Model != "large-v3-turbo" {
+			return errors.New("invalid whisper.cpp model selection")
 		}
 	case "aliyun":
-		if Conf.Transcribe.Aliyun.Speech.AccessKeyId == "" || Conf.Transcribe.Aliyun.Speech.AccessKeySecret == "" || Conf.Transcribe.Aliyun.Speech.AppKey == "" {
-			return errors.New("使用阿里云语音服务需要配置相关密钥")
+		if cfg.Transcribe.Aliyun.Speech.AccessKeyId == "" || cfg.Transcribe.Aliyun.Speech.AccessKeySecret == "" || cfg.Transcribe.Aliyun.Speech.AppKey == "" {
+			return errors.New("Aliyun transcription requires speech credentials")
 		}
 	case "funasr":
-		if Conf.Transcribe.FunASR.BaseUrl == "" || Conf.Transcribe.FunASR.Model == "" {
-			return errors.New("使用 FunASR 需要配置 Base URL 和模型")
+		if cfg.Transcribe.FunASR.BaseUrl == "" || cfg.Transcribe.FunASR.Model == "" {
+			return errors.New("FunASR transcription requires base URL and model")
 		}
 	case "volcengine":
-		if Conf.Transcribe.Volcengine.AccessToken == "" {
-			return errors.New("使用火山引擎语音识别需要配置 API Key 或 Access Token")
+		if cfg.Transcribe.Volcengine.AccessToken == "" {
+			return errors.New("Volcengine transcription requires an API key or access token")
 		}
 	default:
-		return errors.New("不支持的转录提供商")
+		return errors.New("unsupported transcription provider")
 	}
-
 	return nil
+}
+
+// ValidateTranscriptionConfig checks the selected transcription provider only
+// when a workflow is about to use speech recognition.
+func ValidateTranscriptionConfig() error {
+	return validateTranscriptionConfig(Snapshot())
 }
 
 func ValidateTTSConfig() error {
@@ -331,6 +346,40 @@ func LoadConfig() bool {
 	}
 }
 
+// Snapshot returns a race-free copy of the active global configuration.
+func Snapshot() Config {
+	confMu.RLock()
+	defer confMu.RUnlock()
+	return Conf
+}
+
+// ServerHost returns the active server bind host under the config lock.
+func ServerHost() string {
+	confMu.RLock()
+	defer confMu.RUnlock()
+	return Conf.Server.Host
+}
+
+// Commit atomically replaces Conf and records the prior snapshot in ConfigBackup.
+func Commit(next Config) {
+	confMu.Lock()
+	defer confMu.Unlock()
+	ConfigBackup = Conf
+	Conf = next
+}
+
+// ValidateConfig validates a candidate configuration copy without mutating Conf.
+func ValidateConfig(cfg Config) (*url.URL, error) {
+	parsedProxy, err := parseProxyURL(cfg.App.Proxy)
+	if err != nil {
+		return nil, err
+	}
+	if err := validateTranscriptionConfig(cfg); err != nil {
+		return nil, err
+	}
+	return parsedProxy, nil
+}
+
 // 验证配置
 func CheckConfig() error {
 	if err := CheckBaseConfig(); err != nil {
@@ -343,9 +392,14 @@ func CheckConfig() error {
 // that can finish with platform captions must not require ASR credentials up
 // front.
 func CheckBaseConfig() error {
-	var err error
-	Conf.App.ParsedProxy, err = url.Parse(Conf.App.Proxy)
-	return err
+	confMu.Lock()
+	defer confMu.Unlock()
+	parsed, err := parseProxyURL(Conf.App.Proxy)
+	if err != nil {
+		return err
+	}
+	Conf.App.ParsedProxy = parsed
+	return nil
 }
 
 // ProxyForBaseURL keeps local API gateways reachable when a network proxy is configured.
@@ -361,26 +415,81 @@ func ProxyForBaseURL(baseURL, proxy string) string {
 	return proxy
 }
 
+// IsLoopbackHost reports whether host explicitly resolves to a loopback literal.
+// Empty host is NOT treated as loopback because ":port" binds all interfaces.
+func IsLoopbackHost(host string) bool {
+	trimmed := strings.Trim(strings.TrimSpace(host), "[]")
+	if trimmed == "" {
+		return false
+	}
+	if strings.EqualFold(trimmed, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(trimmed)
+	return ip != nil && ip.IsLoopback()
+}
+
+// ResolveServerAuthToken returns the configured API bearer token, preferring the
+// KRILLINAI_SERVER_TOKEN environment variable over config.toml.
+func ResolveServerAuthToken() string {
+	if env := strings.TrimSpace(os.Getenv("KRILLINAI_SERVER_TOKEN")); env != "" {
+		return env
+	}
+	confMu.RLock()
+	defer confMu.RUnlock()
+	return strings.TrimSpace(Conf.Server.AuthToken)
+}
+
 // SaveConfig 保存配置到文件
 func SaveConfig() error {
+	return SaveConfigValue(Snapshot())
+}
+
+// SaveConfigValue atomically persists cfg to config/config.toml with 0600 mode.
+func SaveConfigValue(cfg Config) error {
 	configPath := filepath.Join("config", "config.toml")
+	configDir := filepath.Dir(configPath)
 
-	if _, err := os.Stat(configPath); os.IsNotExist(err) {
-		err = os.MkdirAll(filepath.Dir(configPath), os.ModePerm)
-		if err != nil {
-			return err
+	if err := os.MkdirAll(configDir, 0o700); err != nil {
+		return err
+	}
+
+	data, err := toml.Marshal(cfg)
+	if err != nil {
+		return err
+	}
+
+	tmp, err := os.CreateTemp(configDir, ".config-*.toml.tmp")
+	if err != nil {
+		return err
+	}
+	tmpPath := tmp.Name()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.Remove(tmpPath)
 		}
-	}
+	}()
 
-	data, err := toml.Marshal(Conf)
-	if err != nil {
+	if err := tmp.Chmod(0o600); err != nil {
+		_ = tmp.Close()
 		return err
 	}
-
-	err = os.WriteFile(configPath, data, 0644)
-	if err != nil {
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
 		return err
 	}
+	if err := tmp.Sync(); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(tmpPath, configPath); err != nil {
+		return err
+	}
+	cleanup = false
 
 	return nil
 }

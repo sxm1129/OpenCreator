@@ -11,16 +11,22 @@ import {
   createDefaultCreatorTemplateRegistry,
   createStickmanVideoTemplate,
   createVideoTranslationTemplate,
-  createAutoClipTemplate
+  createAutoClipTemplate,
+  createAutoClipTemplateV2
 } from '../../src/creator/templates/registry.js';
 
 describe('creator template registry', () => {
-  it('defaults video clips to three source-format outputs', () => {
-    const template = createAutoClipTemplate();
-
-    expect(template.inputSchema.parse({})).toMatchObject({
+  it('defaults auto-clip v2 to three source-format outputs and v3 to three 90-180s outputs', () => {
+    const v2 = createAutoClipTemplateV2();
+    expect(v2.inputSchema.parse({})).toMatchObject({
       clipCount: 3,
       aspectRatio: 'source'
+    });
+
+    const v3 = createAutoClipTemplate();
+    expect(v3.inputSchema.parse({})).toMatchObject({
+      clipCount: 3,
+      duration: '90-180'
     });
   });
 

@@ -32,9 +32,13 @@ describe('creator provider catalog', () => {
   });
 
   it('marks only implemented providers as supported', () => {
+    const experimental = new Set(['codex-native', 'aiap']);
     expect(creatorProviderCatalog
-      .filter(entry => entry.id !== 'codex-native')
+      .filter(entry => !experimental.has(entry.id))
       .every(entry => entry.status === 'supported')).toBe(true);
+    expect(creatorProviderCatalog
+      .filter(entry => entry.id === 'aiap')
+      .map(entry => entry.status)).toEqual(['experimental']);
     expect(creatorProviderCatalogById.image.gemini?.status).toBe('supported');
   });
 

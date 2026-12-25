@@ -79,48 +79,185 @@ func IsNumber(s string) bool {
 	return err == nil
 }
 
+// ZipLimits bounds archive extraction to prevent zip bombs and resource exhaustion.
+type ZipLimits struct {
+	MaxEntries    int
+	MaxFileBytes  int64
+	MaxTotalBytes int64
+}
+
+var defaultZipLimits = ZipLimits{
+	MaxEntries:    10_000,
+	MaxFileBytes:  4 << 30, // 4 GiB per entry (covers large local Whisper models)
+	MaxTotalBytes: 8 << 30, // 8 GiB total
+}
+
 func Unzip(zipFile, destDir string) error {
+	return UnzipWithLimits(zipFile, destDir, defaultZipLimits)
+}
+
+func UnzipWithLimits(zipFile, destDir string, limits ZipLimits) error {
+	if limits.MaxEntries <= 0 {
+		limits.MaxEntries = defaultZipLimits.MaxEntries
+	}
+	if limits.MaxFileBytes <= 0 {
+		limits.MaxFileBytes = defaultZipLimits.MaxFileBytes
+	}
+	if limits.MaxTotalBytes <= 0 {
+		limits.MaxTotalBytes = defaultZipLimits.MaxTotalBytes
+	}
+
 	zipReader, err := zip.OpenReader(zipFile)
 	if err != nil {
-		return fmt.Errorf("打开zip文件失败: %v", err)
+		return fmt.Errorf("failed to open zip file: %w", err)
 	}
 	defer zipReader.Close()
 
-	err = os.MkdirAll(destDir, 0755)
+	cleanDest, err := filepath.Abs(destDir)
 	if err != nil {
-		return fmt.Errorf("创建目标目录失败: %v", err)
+		return fmt.Errorf("failed to resolve destination directory: %w", err)
+	}
+	if err := os.MkdirAll(cleanDest, 0o755); err != nil {
+		return fmt.Errorf("failed to create destination directory: %w", err)
+	}
+	realDest, err := filepath.EvalSymlinks(cleanDest)
+	if err != nil {
+		return fmt.Errorf("failed to resolve destination directory: %w", err)
+	}
+	root, err := os.OpenRoot(realDest)
+	if err != nil {
+		return fmt.Errorf("failed to open extraction root: %w", err)
+	}
+	defer root.Close()
+
+	if len(zipReader.File) > limits.MaxEntries {
+		return fmt.Errorf("zip archive contains too many entries: %d (max %d)", len(zipReader.File), limits.MaxEntries)
 	}
 
+	var totalExtracted int64
 	for _, file := range zipReader.File {
-		filePath := filepath.Join(destDir, file.Name)
-
-		if file.FileInfo().IsDir() {
-			err := os.MkdirAll(filePath, file.Mode())
-			if err != nil {
-				return fmt.Errorf("创建目录失败: %v", err)
-			}
-			continue
-		}
-
-		destFile, err := os.Create(filePath)
+		written, err := extractZipEntry(root, file, limits.MaxFileBytes, limits.MaxTotalBytes-totalExtracted)
 		if err != nil {
-			return fmt.Errorf("创建文件失败: %v", err)
+			return err
 		}
-		defer destFile.Close()
-
-		zipFileReader, err := file.Open()
-		if err != nil {
-			return fmt.Errorf("打开zip文件内容失败: %v", err)
-		}
-		defer zipFileReader.Close()
-
-		_, err = io.Copy(destFile, zipFileReader)
-		if err != nil {
-			return fmt.Errorf("复制文件内容失败: %v", err)
-		}
+		totalExtracted += written
 	}
 
 	return nil
+}
+
+func sanitizeZipRelPath(raw string) (string, bool, error) {
+	if strings.ContainsRune(raw, '\x00') {
+		return "", false, fmt.Errorf("invalid zip entry name: %q", raw)
+	}
+	normalized := strings.ReplaceAll(raw, "\\", "/")
+	if strings.HasPrefix(normalized, "/") || (len(normalized) >= 2 && normalized[1] == ':') {
+		return "", false, fmt.Errorf("zip entry uses absolute path: %q", raw)
+	}
+	isTrailingSlash := strings.HasSuffix(normalized, "/")
+	cleaned := pathCleanSlash(normalized)
+	if cleaned == ".." || strings.HasPrefix(cleaned, "../") {
+		return "", false, fmt.Errorf("zip entry escapes destination directory: %q", raw)
+	}
+	return cleaned, isTrailingSlash, nil
+}
+
+func pathCleanSlash(value string) string {
+	// Clean using POSIX slash rules so Windows backslashes cannot bypass checks.
+	parts := strings.Split(value, "/")
+	stack := make([]string, 0, len(parts))
+	for _, part := range parts {
+		switch part {
+		case "", ".":
+			continue
+		case "..":
+			if len(stack) == 0 || stack[len(stack)-1] == ".." {
+				stack = append(stack, "..")
+			} else {
+				stack = stack[:len(stack)-1]
+			}
+		default:
+			stack = append(stack, part)
+		}
+	}
+	if len(stack) == 0 {
+		return "."
+	}
+	return strings.Join(stack, "/")
+}
+
+func extractZipEntry(root *os.Root, file *zip.File, maxFileBytes, remainingTotal int64) (int64, error) {
+	relSlash, trailingSlash, err := sanitizeZipRelPath(file.Name)
+	if err != nil {
+		return 0, err
+	}
+	relPath := filepath.FromSlash(relSlash)
+	isDir := file.FileInfo().IsDir() || trailingSlash
+	if isDir {
+		if relSlash == "." {
+			return 0, nil
+		}
+		if err := root.MkdirAll(relPath, 0o755); err != nil {
+			return 0, fmt.Errorf("failed to create directory: %w", err)
+		}
+		return 0, nil
+	}
+
+	if file.Mode()&os.ModeSymlink != 0 {
+		return 0, fmt.Errorf("zip entry symlink is not allowed: %q", file.Name)
+	}
+	if relSlash == "." {
+		return 0, fmt.Errorf("invalid zip entry name: %q", file.Name)
+	}
+	if parent := filepath.Dir(relPath); parent != "." {
+		if err := root.MkdirAll(parent, 0o755); err != nil {
+			return 0, fmt.Errorf("failed to create parent directory: %w", err)
+		}
+	}
+
+	limit := maxFileBytes
+	if remainingTotal < limit {
+		limit = remainingTotal
+	}
+	if limit < 0 {
+		return 0, fmt.Errorf("zip archive exceeds maximum extracted size")
+	}
+
+	mode := os.FileMode(0o644)
+	if file.Mode().Perm()&0o111 != 0 {
+		mode = 0o755
+	}
+	destFile, err := root.OpenFile(relPath, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, mode)
+	if err != nil {
+		return 0, fmt.Errorf("failed to create extracted file: %w", err)
+	}
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = root.Remove(relPath)
+		}
+	}()
+
+	zipFileReader, err := file.Open()
+	if err != nil {
+		_ = destFile.Close()
+		return 0, fmt.Errorf("failed to open zip entry: %w", err)
+	}
+	defer zipFileReader.Close()
+
+	written, err := io.Copy(destFile, io.LimitReader(zipFileReader, limit+1))
+	closeErr := destFile.Close()
+	if err != nil {
+		return 0, fmt.Errorf("failed to extract zip entry: %w", err)
+	}
+	if closeErr != nil {
+		return 0, fmt.Errorf("failed to close extracted file: %w", closeErr)
+	}
+	if written > limit {
+		return 0, fmt.Errorf("zip entry exceeds maximum allowed size: %q", file.Name)
+	}
+	cleanup = false
+	return written, nil
 }
 
 func GenerateID() string {

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 describe('creator protocol contract', () => {
-  it('exports the six public creator preset workspaces', async () => {
+  it('exports the seven public creator preset workspaces', async () => {
     const protocol = await import('../src/index.js');
 
     expect(protocol.creatorRuntimeWorkspaces).toEqual([
@@ -10,7 +10,8 @@ describe('creator protocol contract', () => {
       'image-generation',
       'video-generation',
       'cover-generator',
-      'smart-dubbing'
+      'smart-dubbing',
+      'transcription'
     ]);
   });
 

@@ -4,13 +4,27 @@ import (
 	"krillin-ai/config"
 	"krillin-ai/internal/response"
 	"krillin-ai/log"
+	"net/http"
 
 	"github.com/gin-gonic/gin"
 	"go.uber.org/zap"
 )
 
-// 全局变量，用于标记配置是否需要重新初始化
-var configUpdated bool
+const redactedSecretSentinel = "[REDACTED]"
+
+func maskSecret(value string) string {
+	if value == "" {
+		return ""
+	}
+	return redactedSecretSentinel
+}
+
+func preserveIfRedacted(incoming, existing string) string {
+	if incoming == redactedSecretSentinel {
+		return existing
+	}
+	return incoming
+}
 
 // ConfigRequest 定义前端发送的配置数据结构
 type ConfigRequest struct {
@@ -84,177 +98,175 @@ type ConfigRequest struct {
 	} `json:"tts"`
 }
 
-// GetConfig 获取当前配置
-func (h Handler) GetConfig(c *gin.Context) {
-	log.GetLogger().Info("获取配置信息")
+// GetConfig returns the current configuration with all secret values masked.
+func (h *Handler) GetConfig(c *gin.Context) {
+	log.GetLogger().Info("fetching configuration")
 
-	// 转换配置为前端需要的格式
-	configResponse := ConfigRequest{
-		App: struct {
-			SegmentDuration       int    `json:"segmentDuration"`
-			TranscribeParallelNum int    `json:"transcribeParallelNum"`
-			TranslateParallelNum  int    `json:"translateParallelNum"`
-			TranscribeMaxAttempts int    `json:"transcribeMaxAttempts"`
-			TranslateMaxAttempts  int    `json:"translateMaxAttempts"`
-			MaxSentenceLength     int    `json:"maxSentenceLength"`
-			Proxy                 string `json:"proxy"`
-		}{
-			SegmentDuration:       config.Conf.App.SegmentDuration,
-			TranscribeParallelNum: config.Conf.App.TranscribeParallelNum,
-			TranslateParallelNum:  config.Conf.App.TranslateParallelNum,
-			TranscribeMaxAttempts: config.Conf.App.TranscribeMaxAttempts,
-			TranslateMaxAttempts:  config.Conf.App.TranslateMaxAttempts,
-			MaxSentenceLength:     config.Conf.App.MaxSentenceLength,
-			Proxy:                 config.Conf.App.Proxy,
-		},
-		Server: struct {
-			Host string `json:"host"`
-			Port int    `json:"port"`
-		}{
-			Host: config.Conf.Server.Host,
-			Port: config.Conf.Server.Port,
-		},
-		Llm: struct {
-			BaseUrl string `json:"baseUrl"`
-			ApiKey  string `json:"apiKey"`
-			Model   string `json:"model"`
-		}{
-			BaseUrl: config.Conf.Llm.BaseUrl,
-			ApiKey:  config.Conf.Llm.ApiKey,
-			Model:   config.Conf.Llm.Model,
-		},
-	}
+	h.mu.RLock()
+	snap := config.Snapshot()
+	h.mu.RUnlock()
 
-	// 转录配置
-	configResponse.Transcribe.Provider = config.Conf.Transcribe.Provider
-	configResponse.Transcribe.EnableGpuAcceleration = config.Conf.Transcribe.EnableGpuAcceleration
-	configResponse.Transcribe.Openai.BaseUrl = config.Conf.Transcribe.Openai.BaseUrl
-	configResponse.Transcribe.Openai.ApiKey = config.Conf.Transcribe.Openai.ApiKey
-	configResponse.Transcribe.Openai.Model = config.Conf.Transcribe.Openai.Model
-	configResponse.Transcribe.Fasterwhisper.Model = config.Conf.Transcribe.Fasterwhisper.Model
-	configResponse.Transcribe.Whisperkit.Model = config.Conf.Transcribe.Whisperkit.Model
-	configResponse.Transcribe.Whispercpp.Model = config.Conf.Transcribe.Whispercpp.Model
-	configResponse.Transcribe.Aliyun.Oss.AccessKeyId = config.Conf.Transcribe.Aliyun.Oss.AccessKeyId
-	configResponse.Transcribe.Aliyun.Oss.AccessKeySecret = config.Conf.Transcribe.Aliyun.Oss.AccessKeySecret
-	configResponse.Transcribe.Aliyun.Oss.Bucket = config.Conf.Transcribe.Aliyun.Oss.Bucket
-	configResponse.Transcribe.Aliyun.Speech.AccessKeyId = config.Conf.Transcribe.Aliyun.Speech.AccessKeyId
-	configResponse.Transcribe.Aliyun.Speech.AccessKeySecret = config.Conf.Transcribe.Aliyun.Speech.AccessKeySecret
-	configResponse.Transcribe.Aliyun.Speech.AppKey = config.Conf.Transcribe.Aliyun.Speech.AppKey
+	var configResponse ConfigRequest
+	configResponse.App.SegmentDuration = snap.App.SegmentDuration
+	configResponse.App.TranscribeParallelNum = snap.App.TranscribeParallelNum
+	configResponse.App.TranslateParallelNum = snap.App.TranslateParallelNum
+	configResponse.App.TranscribeMaxAttempts = snap.App.TranscribeMaxAttempts
+	configResponse.App.TranslateMaxAttempts = snap.App.TranslateMaxAttempts
+	configResponse.App.MaxSentenceLength = snap.App.MaxSentenceLength
+	configResponse.App.Proxy = snap.App.Proxy
 
-	// TTS配置
-	configResponse.Tts.Provider = config.Conf.Tts.Provider
-	configResponse.Tts.Openai.BaseUrl = config.Conf.Tts.Openai.BaseUrl
-	configResponse.Tts.Openai.ApiKey = config.Conf.Tts.Openai.ApiKey
-	configResponse.Tts.Openai.Model = config.Conf.Tts.Openai.Model
-	configResponse.Tts.Aliyun.Oss.AccessKeyId = config.Conf.Tts.Aliyun.Oss.AccessKeyId
-	configResponse.Tts.Aliyun.Oss.AccessKeySecret = config.Conf.Tts.Aliyun.Oss.AccessKeySecret
-	configResponse.Tts.Aliyun.Oss.Bucket = config.Conf.Tts.Aliyun.Oss.Bucket
-	configResponse.Tts.Aliyun.Speech.AccessKeyId = config.Conf.Tts.Aliyun.Speech.AccessKeyId
-	configResponse.Tts.Aliyun.Speech.AccessKeySecret = config.Conf.Tts.Aliyun.Speech.AccessKeySecret
-	configResponse.Tts.Aliyun.Speech.AppKey = config.Conf.Tts.Aliyun.Speech.AppKey
+	configResponse.Server.Host = snap.Server.Host
+	configResponse.Server.Port = snap.Server.Port
 
+	configResponse.Llm.BaseUrl = snap.Llm.BaseUrl
+	configResponse.Llm.ApiKey = maskSecret(snap.Llm.ApiKey)
+	configResponse.Llm.Model = snap.Llm.Model
+
+	configResponse.Transcribe.Provider = snap.Transcribe.Provider
+	configResponse.Transcribe.EnableGpuAcceleration = snap.Transcribe.EnableGpuAcceleration
+	configResponse.Transcribe.Openai.BaseUrl = snap.Transcribe.Openai.BaseUrl
+	configResponse.Transcribe.Openai.ApiKey = maskSecret(snap.Transcribe.Openai.ApiKey)
+	configResponse.Transcribe.Openai.Model = snap.Transcribe.Openai.Model
+	configResponse.Transcribe.Fasterwhisper.Model = snap.Transcribe.Fasterwhisper.Model
+	configResponse.Transcribe.Whisperkit.Model = snap.Transcribe.Whisperkit.Model
+	configResponse.Transcribe.Whispercpp.Model = snap.Transcribe.Whispercpp.Model
+	configResponse.Transcribe.Aliyun.Oss.AccessKeyId = snap.Transcribe.Aliyun.Oss.AccessKeyId
+	configResponse.Transcribe.Aliyun.Oss.AccessKeySecret = maskSecret(snap.Transcribe.Aliyun.Oss.AccessKeySecret)
+	configResponse.Transcribe.Aliyun.Oss.Bucket = snap.Transcribe.Aliyun.Oss.Bucket
+	configResponse.Transcribe.Aliyun.Speech.AccessKeyId = snap.Transcribe.Aliyun.Speech.AccessKeyId
+	configResponse.Transcribe.Aliyun.Speech.AccessKeySecret = maskSecret(snap.Transcribe.Aliyun.Speech.AccessKeySecret)
+	configResponse.Transcribe.Aliyun.Speech.AppKey = snap.Transcribe.Aliyun.Speech.AppKey
+
+	configResponse.Tts.Provider = snap.Tts.Provider
+	configResponse.Tts.Openai.BaseUrl = snap.Tts.Openai.BaseUrl
+	configResponse.Tts.Openai.ApiKey = maskSecret(snap.Tts.Openai.ApiKey)
+	configResponse.Tts.Openai.Model = snap.Tts.Openai.Model
+	configResponse.Tts.Aliyun.Oss.AccessKeyId = snap.Tts.Aliyun.Oss.AccessKeyId
+	configResponse.Tts.Aliyun.Oss.AccessKeySecret = maskSecret(snap.Tts.Aliyun.Oss.AccessKeySecret)
+	configResponse.Tts.Aliyun.Oss.Bucket = snap.Tts.Aliyun.Oss.Bucket
+	configResponse.Tts.Aliyun.Speech.AccessKeyId = snap.Tts.Aliyun.Speech.AccessKeyId
+	configResponse.Tts.Aliyun.Speech.AccessKeySecret = maskSecret(snap.Tts.Aliyun.Speech.AccessKeySecret)
+	configResponse.Tts.Aliyun.Speech.AppKey = snap.Tts.Aliyun.Speech.AppKey
+
+	c.Header("Cache-Control", "no-store")
 	response.R(c, response.Response{
 		Error: 0,
-		Msg:   "获取配置成功",
+		Msg:   "Configuration loaded",
 		Data:  configResponse,
 	})
 }
 
-// UpdateConfig 更新配置
-func (h Handler) UpdateConfig(c *gin.Context) {
+// UpdateConfig validates and atomically persists updated configuration.
+func (h *Handler) UpdateConfig(c *gin.Context) {
 	var req ConfigRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		log.GetLogger().Error("UpdateConfig ShouldBindJSON err", zap.Error(err))
-		response.R(c, response.Response{
+		c.JSON(http.StatusBadRequest, response.Response{
 			Error: -1,
-			Msg:   "参数错误: " + err.Error(),
+			Msg:   "Invalid configuration payload",
 			Data:  nil,
 		})
 		return
 	}
 
-	log.GetLogger().Info("更新配置信息")
-
-	// 更新配置备份，确保桌面应用能检测到配置变化
-	config.ConfigBackup = config.Conf
-
-	// 标记配置已更新，需要重新初始化服务
-	configUpdated = true
-
-	// 更新应用配置
-	config.Conf.App.SegmentDuration = req.App.SegmentDuration
-	config.Conf.App.TranscribeParallelNum = req.App.TranscribeParallelNum
-	config.Conf.App.TranslateParallelNum = req.App.TranslateParallelNum
-	config.Conf.App.TranscribeMaxAttempts = req.App.TranscribeMaxAttempts
-	config.Conf.App.TranslateMaxAttempts = req.App.TranslateMaxAttempts
-	config.Conf.App.MaxSentenceLength = req.App.MaxSentenceLength
-	config.Conf.App.Proxy = req.App.Proxy
-
-	// 更新服务器配置
-	config.Conf.Server.Host = req.Server.Host
-	config.Conf.Server.Port = req.Server.Port
-
-	// 更新LLM配置
-	config.Conf.Llm.BaseUrl = req.Llm.BaseUrl
-	config.Conf.Llm.ApiKey = req.Llm.ApiKey
-	config.Conf.Llm.Model = req.Llm.Model
-
-	// 更新转录配置
-	config.Conf.Transcribe.Provider = req.Transcribe.Provider
-	config.Conf.Transcribe.EnableGpuAcceleration = req.Transcribe.EnableGpuAcceleration
-	config.Conf.Transcribe.Openai.BaseUrl = req.Transcribe.Openai.BaseUrl
-	config.Conf.Transcribe.Openai.ApiKey = req.Transcribe.Openai.ApiKey
-	config.Conf.Transcribe.Openai.Model = req.Transcribe.Openai.Model
-	config.Conf.Transcribe.Fasterwhisper.Model = req.Transcribe.Fasterwhisper.Model
-	config.Conf.Transcribe.Whisperkit.Model = req.Transcribe.Whisperkit.Model
-	config.Conf.Transcribe.Whispercpp.Model = req.Transcribe.Whispercpp.Model
-	config.Conf.Transcribe.Aliyun.Oss.AccessKeyId = req.Transcribe.Aliyun.Oss.AccessKeyId
-	config.Conf.Transcribe.Aliyun.Oss.AccessKeySecret = req.Transcribe.Aliyun.Oss.AccessKeySecret
-	config.Conf.Transcribe.Aliyun.Oss.Bucket = req.Transcribe.Aliyun.Oss.Bucket
-	config.Conf.Transcribe.Aliyun.Speech.AccessKeyId = req.Transcribe.Aliyun.Speech.AccessKeyId
-	config.Conf.Transcribe.Aliyun.Speech.AccessKeySecret = req.Transcribe.Aliyun.Speech.AccessKeySecret
-	config.Conf.Transcribe.Aliyun.Speech.AppKey = req.Transcribe.Aliyun.Speech.AppKey
-
-	// 更新TTS配置
-	config.Conf.Tts.Provider = req.Tts.Provider
-	config.Conf.Tts.Openai.BaseUrl = req.Tts.Openai.BaseUrl
-	config.Conf.Tts.Openai.ApiKey = req.Tts.Openai.ApiKey
-	config.Conf.Tts.Openai.Model = req.Tts.Openai.Model
-	config.Conf.Tts.Aliyun.Oss.AccessKeyId = req.Tts.Aliyun.Oss.AccessKeyId
-	config.Conf.Tts.Aliyun.Oss.AccessKeySecret = req.Tts.Aliyun.Oss.AccessKeySecret
-	config.Conf.Tts.Aliyun.Oss.Bucket = req.Tts.Aliyun.Oss.Bucket
-	config.Conf.Tts.Aliyun.Speech.AccessKeyId = req.Tts.Aliyun.Speech.AccessKeyId
-	config.Conf.Tts.Aliyun.Speech.AccessKeySecret = req.Tts.Aliyun.Speech.AccessKeySecret
-	config.Conf.Tts.Aliyun.Speech.AppKey = req.Tts.Aliyun.Speech.AppKey
-
-	// 验证配置
-	if err := config.CheckConfig(); err != nil {
-		log.GetLogger().Error("配置验证失败", zap.Error(err))
-		// 恢复原配置
-		config.Conf = config.ConfigBackup
-		response.R(c, response.Response{
+	if req.Server.Port < 1 || req.Server.Port > 65535 {
+		c.JSON(http.StatusBadRequest, response.Response{
 			Error: -1,
-			Msg:   "配置验证失败: " + err.Error(),
+			Msg:   "Server port must be between 1 and 65535",
 			Data:  nil,
 		})
 		return
 	}
 
-	// 保存配置到文件
-	if err := config.SaveConfig(); err != nil {
-		log.GetLogger().Error("保存配置失败", zap.Error(err))
-		response.R(c, response.Response{
+	log.GetLogger().Info("updating configuration")
+
+	h.mu.Lock()
+	defer h.mu.Unlock()
+
+	if !config.IsLoopbackHost(req.Server.Host) && config.ResolveServerAuthToken() == "" {
+		c.JSON(http.StatusBadRequest, response.Response{
 			Error: -1,
-			Msg:   "保存配置失败: " + err.Error(),
+			Msg:   "Non-loopback server host requires KRILLINAI_SERVER_TOKEN or server.auth_token",
 			Data:  nil,
 		})
 		return
 	}
 
-	log.GetLogger().Info("配置更新成功")
+	prev := config.Snapshot()
+	next := prev
+
+	next.App.SegmentDuration = req.App.SegmentDuration
+	next.App.TranscribeParallelNum = req.App.TranscribeParallelNum
+	next.App.TranslateParallelNum = req.App.TranslateParallelNum
+	next.App.TranscribeMaxAttempts = req.App.TranscribeMaxAttempts
+	next.App.TranslateMaxAttempts = req.App.TranslateMaxAttempts
+	next.App.MaxSentenceLength = req.App.MaxSentenceLength
+	next.App.Proxy = req.App.Proxy
+
+	next.Server.Host = req.Server.Host
+	next.Server.Port = req.Server.Port
+
+	next.Llm.BaseUrl = req.Llm.BaseUrl
+	next.Llm.ApiKey = preserveIfRedacted(req.Llm.ApiKey, prev.Llm.ApiKey)
+	next.Llm.Model = req.Llm.Model
+
+	next.Transcribe.Provider = req.Transcribe.Provider
+	next.Transcribe.EnableGpuAcceleration = req.Transcribe.EnableGpuAcceleration
+	next.Transcribe.Openai.BaseUrl = req.Transcribe.Openai.BaseUrl
+	next.Transcribe.Openai.ApiKey = preserveIfRedacted(req.Transcribe.Openai.ApiKey, prev.Transcribe.Openai.ApiKey)
+	next.Transcribe.Openai.Model = req.Transcribe.Openai.Model
+	next.Transcribe.Fasterwhisper.Model = req.Transcribe.Fasterwhisper.Model
+	next.Transcribe.Whisperkit.Model = req.Transcribe.Whisperkit.Model
+	next.Transcribe.Whispercpp.Model = req.Transcribe.Whispercpp.Model
+	next.Transcribe.Aliyun.Oss.AccessKeyId = req.Transcribe.Aliyun.Oss.AccessKeyId
+	next.Transcribe.Aliyun.Oss.AccessKeySecret = preserveIfRedacted(req.Transcribe.Aliyun.Oss.AccessKeySecret, prev.Transcribe.Aliyun.Oss.AccessKeySecret)
+	next.Transcribe.Aliyun.Oss.Bucket = req.Transcribe.Aliyun.Oss.Bucket
+	next.Transcribe.Aliyun.Speech.AccessKeyId = req.Transcribe.Aliyun.Speech.AccessKeyId
+	next.Transcribe.Aliyun.Speech.AccessKeySecret = preserveIfRedacted(req.Transcribe.Aliyun.Speech.AccessKeySecret, prev.Transcribe.Aliyun.Speech.AccessKeySecret)
+	next.Transcribe.Aliyun.Speech.AppKey = req.Transcribe.Aliyun.Speech.AppKey
+
+	next.Tts.Provider = req.Tts.Provider
+	next.Tts.Openai.BaseUrl = req.Tts.Openai.BaseUrl
+	next.Tts.Openai.ApiKey = preserveIfRedacted(req.Tts.Openai.ApiKey, prev.Tts.Openai.ApiKey)
+	next.Tts.Openai.Model = req.Tts.Openai.Model
+	next.Tts.Aliyun.Oss.AccessKeyId = req.Tts.Aliyun.Oss.AccessKeyId
+	next.Tts.Aliyun.Oss.AccessKeySecret = preserveIfRedacted(req.Tts.Aliyun.Oss.AccessKeySecret, prev.Tts.Aliyun.Oss.AccessKeySecret)
+	next.Tts.Aliyun.Oss.Bucket = req.Tts.Aliyun.Oss.Bucket
+	next.Tts.Aliyun.Speech.AccessKeyId = req.Tts.Aliyun.Speech.AccessKeyId
+	next.Tts.Aliyun.Speech.AccessKeySecret = preserveIfRedacted(req.Tts.Aliyun.Speech.AccessKeySecret, prev.Tts.Aliyun.Speech.AccessKeySecret)
+	next.Tts.Aliyun.Speech.AppKey = req.Tts.Aliyun.Speech.AppKey
+
+	parsedProxy, err := config.ValidateConfig(next)
+	if err != nil {
+		log.GetLogger().Error("configuration validation failed", zap.Error(err))
+		c.JSON(http.StatusBadRequest, response.Response{
+			Error: -1,
+			Msg:   "Configuration validation failed: " + err.Error(),
+			Data:  nil,
+		})
+		return
+	}
+	next.App.ParsedProxy = parsedProxy
+
+	if err := config.SaveConfigValue(next); err != nil {
+		log.GetLogger().Error("configuration save failed", zap.Error(err))
+		c.JSON(http.StatusInternalServerError, response.Response{
+			Error: -1,
+			Msg:   "Failed to save configuration",
+			Data:  nil,
+		})
+		return
+	}
+
+	config.Commit(next)
+	h.configGen++
+	h.serviceDirty = true
+	h.depsDirty = true
+
+	log.GetLogger().Info("configuration updated")
 	response.R(c, response.Response{
 		Error: 0,
-		Msg:   "配置更新成功",
+		Msg:   "Configuration updated",
 		Data:  nil,
 	})
 }

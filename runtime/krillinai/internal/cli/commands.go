@@ -832,7 +832,7 @@ func dryRun(cmd Command) pipeline.Response {
 		return dryRunResponse(pipeline.StageRenderHorizontal, "", "")
 	case "cover":
 		return dryRunManifest(cmd.Cover.Workdir, cmd.Cover.TaskID, pipeline.StageCover, func(m *pipeline.Manifest) {
-			m.Outputs.FinalCoverPrompt = m.Outputs.FinalCoverPrompt
+			// Keep any existing final cover prompt path unchanged during dry-run.
 		})
 	case "pipeline":
 		return pipeline.Response{OK: true, Stage: pipeline.StagePipeline}

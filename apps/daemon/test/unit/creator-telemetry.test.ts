@@ -27,6 +27,7 @@ import type { OpenCreatorIssue, PublicErrorFacts } from '@opencreator/protocol';
 
 let tempDir = '';
 afterEach(() => {
+  vi.useRealTimers();
   if (tempDir) rmSync(tempDir, { recursive: true, force: true });
   tempDir = '';
 });
@@ -196,6 +197,8 @@ describe('creator telemetry outbox', () => {
   });
 
   it('persists, deduplicates, bounds and acknowledges events', () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-10-26T01:00:00.000Z'));
     tempDir = mkdtempSync(join(tmpdir(), 'creator-telemetry-outbox-'));
     const path = join(tempDir, 'app.sqlite');
     let db = openRuntimeDatabase(path);

@@ -554,7 +554,7 @@ describe('creator runtime advanced contracts', () => {
       executors: [{ id: 'clip', run }],
       workRoot: join(tempDir, 'work')
     });
-    const job = service.createJob({ projectId: 'p1', templateId: 'auto-clip' });
+    const job = service.createJob({ projectId: 'p1', templateId: 'auto-clip', templateVersion: 2 });
     const first = await runner.run(job.id, 'analyze');
     expect(first).toMatchObject({ status: 'failed', errorCode: 'creator_stage_input_missing' });
     expect(run).not.toHaveBeenCalled();
@@ -589,7 +589,7 @@ describe('creator runtime advanced contracts', () => {
       }],
       workRoot: join(tempDir, 'work')
     });
-    const job = service.createJob({ projectId: 'p1', templateId: 'auto-clip' });
+    const job = service.createJob({ projectId: 'p1', templateId: 'auto-clip', templateVersion: 2 });
     const source = repository.insertArtifact({
       jobId: job.id,
       kind: 'source_video',
